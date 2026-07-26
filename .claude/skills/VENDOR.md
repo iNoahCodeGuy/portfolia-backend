@@ -18,18 +18,36 @@ Those category directories are flattened here, since Claude Code discovers skill
 `.claude/skills/<name>/SKILL.md`. No skill referenced a sibling by path, so flattening is
 safe.
 
+## Local renames
+
+Three upstream names collide with skills that already exist in this environment. Project
+skills win over built-ins, so leaving them would silently shadow tools we use — notably
+`/code-review`, which is our own branch/PR review command. They carry an `mp-` prefix here:
+
+| Upstream | Local |
+| --- | --- |
+| `code-review` | `mp-code-review` |
+| `implement` | `mp-implement` |
+| `research` | `mp-research` |
+
+Each rename touches the directory name, the `name:` field in its `SKILL.md`, and the
+slash-references in `ask-matt/SKILL.md`, `wayfinder/SKILL.md`, and `mp-implement/SKILL.md`
+(`ask-matt` is a router, so it names the others directly). Ticket-type labels and branch
+prefixes that happen to read `research` are *not* renamed — they aren't skill invocations.
+The other 19 skills keep their upstream names so they stay diffable against the source.
+
 | Skill | Upstream category |
 | --- | --- |
 | ask-matt | engineering |
-| code-review | engineering |
+| mp-code-review (upstream `code-review`) | engineering |
 | codebase-design | engineering |
 | diagnosing-bugs | engineering |
 | domain-modeling | engineering |
 | grill-with-docs | engineering |
-| implement | engineering |
+| mp-implement (upstream `implement`) | engineering |
 | improve-codebase-architecture | engineering |
 | prototype | engineering |
-| research | engineering |
+| mp-research (upstream `research`) | engineering |
 | resolving-merge-conflicts | engineering |
 | setup-matt-pocock-skills | engineering |
 | tdd | engineering |
@@ -46,4 +64,5 @@ safe.
 ## Updating
 
 Re-clone upstream, diff against this directory, and copy over the dirs named in
-`plugin.json`. Bump the commit SHA above.
+`plugin.json`. Bump the commit SHA above, and re-apply the `mp-` renames above — upstream
+ships them unprefixed.

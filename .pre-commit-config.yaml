@@ -7,8 +7,11 @@ repos:
     hooks:
       - id: hermetic-tests
         name: Hermetic test suite (pytest, live evals excluded)
-        # `python3 -m pytest` respects the activated virtualenv
-        entry: python3 -m pytest -q
+        # Pin the minor version: a bare `python3` resolves to whatever is first on
+        # PATH, which on macOS is often a Homebrew interpreter with no pytest
+        # installed — the hook then fails on every commit, including doc-only ones.
+        # The project targets 3.12 (see CLAUDE.md).
+        entry: python3.12 -m pytest -q
         language: system
         pass_filenames: false
         stages: [pre-commit]
