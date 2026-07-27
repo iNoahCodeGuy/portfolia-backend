@@ -14,7 +14,7 @@ Design Principles:
 
 The capture state machines (crush confession, contact/lead capture) live in
 assistant/flows/capture/ and are re-exported here for compatibility.
-classify_intent() itself is a short dispatcher over ordered _check_* helpers;
+classify_message_intent() itself is a short dispatcher over ordered _check_* helpers;
 each helper returns the handled state (early exit) or None (fall through).
 """
 
@@ -127,7 +127,7 @@ Examples:
 Respond with ONLY the two values separated by |, nothing else."""
 
 
-def classify_intent(state: ConversationState) -> ConversationState:
+def classify_message_intent(state: ConversationState) -> ConversationState:
     """Classify user message intent before RAG retrieval.
 
     Args:
@@ -1111,3 +1111,10 @@ def handle_non_knowledge_intent(state: ConversationState, rag_engine: Any) -> Co
 
     # Fallback
     return state
+
+
+# Back-compat alias: this node was historically exported as classify_intent,
+# colliding with stage2's classify_intent and making the pipeline's node
+# names ambiguous. The function now carries its true name; existing imports
+# of the old name keep working via this alias.
+classify_intent = classify_message_intent

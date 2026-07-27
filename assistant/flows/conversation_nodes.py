@@ -48,7 +48,7 @@ from assistant.flows.node_logic.util_code_validation import (
 )
 from assistant.flows.node_logic.stage1_greetings import should_show_greeting, is_first_turn
 from assistant.flows.node_logic.stage1_intent_router import (
-    classify_intent as classify_message_intent,
+    classify_message_intent,
     handle_non_knowledge_intent,
     handle_crush_confession,
     handle_crush_flow_continuation,

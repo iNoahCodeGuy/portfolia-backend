@@ -13,6 +13,10 @@ from .langsmith_tracer import (
     create_custom_span
 )
 
+# self_report is imported directly (assistant.observability.self_report), not
+# re-exported here: the module doubles as the `python3 -m` demo entry point,
+# and importing it from the package __init__ would shadow that run.
+
 __all__ = [
     'trace_rag_call',
     'trace_retrieval',

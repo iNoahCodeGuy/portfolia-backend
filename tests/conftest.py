@@ -12,6 +12,67 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from typing import Dict, Any, List
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Shared network-boundary test double: Supabase (seedable tables).
+# Added by ticket 01 (self-report); ticket 04 consolidates the remaining
+# doubles here and removes the dead fixtures below.
+# ─────────────────────────────────────────────────────────────────────────────
+
+class _SeededQuery:
+    """One query chain over a seeded table: select/gte/limit/execute."""
+
+    def __init__(self, rows: List[Dict[str, Any]]):
+        self._rows = rows
+        self._count_requested = False
+
+    def select(self, *_cols: str, count: str | None = None) -> "_SeededQuery":
+        self._count_requested = count is not None
+        return self
+
+    def gte(self, column: str, value: Any) -> "_SeededQuery":
+        self._rows = [r for r in self._rows if str(r.get(column, "")) >= str(value)]
+        return self
+
+    def execute(self):
+        class _Result:
+            pass
+
+        result = _Result()
+        result.data = self._rows
+        result.count = len(self._rows) if self._count_requested else None
+        return result
+
+
+class SeededSupabaseDouble:
+    """Test double for the Supabase client at the network boundary.
+
+    Seed it with {table_name: [row_dict, ...]}; reads flow through the same
+    .table().select().gte().execute() chain production code uses. With
+    fail=True every access raises, modeling an unreachable database.
+    """
+
+    def __init__(self, tables: Dict[str, List[Dict[str, Any]]] | None = None,
+                 fail: bool = False):
+        self.tables = tables or {}
+        self.fail = fail
+
+    def table(self, name: str) -> _SeededQuery:
+        if self.fail:
+            raise RuntimeError("supabase unreachable (test double)")
+        return _SeededQuery(list(self.tables.get(name, [])))
+
+
+@pytest.fixture
+def supabase_double():
+    """Factory: supabase_double(tables=..., fail=...) → seeded client double."""
+
+    def _make(tables: Dict[str, List[Dict[str, Any]]] | None = None,
+              fail: bool = False) -> SeededSupabaseDouble:
+        return SeededSupabaseDouble(tables, fail)
+
+    return _make
+
+
 @pytest.fixture
 def mock_settings():
     """Mock settings for testing."""

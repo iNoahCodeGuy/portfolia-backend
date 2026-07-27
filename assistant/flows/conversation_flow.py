@@ -2,8 +2,8 @@
 
 The runtime pipeline is a plain function loop (`state = node(state)` with
 partial-dict merging), LangGraph-style in structure but with no graph engine
-in the hot path. This list mirrors the `pipeline` tuple in
-run_conversation_flow — if you change one, change both:
+in the hot path. The order below is documentation; the module-level PIPELINE
+constant is the single source of truth for node order, count, and names:
 
 Stage 0 — initialization
  1. initialize_conversation_state → defaults + clear volatile per-turn fields
@@ -105,6 +105,58 @@ from assistant.flows.node_logic.stage5_quality_validation import (
 Node = Callable[[ConversationState], ConversationState]
 
 
+# ═══════════════════════════════════════════════════════════════════════════
+# The pipeline, as data. Single source of truth for node order, count, and
+# names — the self-report module and the truth guards read this constant, so
+# visitor-facing "N nodes" claims can be derived instead of hardcoded.
+# Stage-by-stage commentary lives in the module docstring above.
+# The post-loop log_and_notify node runs after the loop and is NOT part of
+# the advertised count.
+# ═══════════════════════════════════════════════════════════════════════════
+PIPELINE: tuple[Node, ...] = (
+    # Stage 0 — initialization
+    initialize_conversation_state,
+    # Stage 1 — first contact
+    prompt_for_role_selection,
+    handle_greeting,
+    # Stage 1.5 — intent routing
+    classify_message_intent,
+    handle_non_knowledge_intent,
+    # Stage 2 — understanding
+    classify_role_mode,
+    classify_intent,
+    detect_conversation_phase,
+    extract_entities,
+    # Stage 3 — query preparation
+    assess_clarification_need,
+    ask_clarifying_question,
+    presentation_controller,
+    compose_query,
+    # Stage 4 — retrieval
+    retrieve_chunks,
+    validate_grounding,
+    handle_grounding_gap,
+    # Stage 5 — generation
+    generate_draft,
+    hallucination_check,
+    # Stage 6 — enrichment
+    plan_actions,
+    format_answer,
+    # Stage 7 — finalization
+    execute_actions,
+    update_memory,
+)
+
+# Nodes that take the RagEngine as a second argument. Membership is checked
+# by identity in the run loop, so a custom `nodes` sequence containing these
+# same functions gets the engine too; sequences of other callables don't.
+_RAG_ENGINE_NODES = frozenset(
+    {handle_greeting, handle_non_knowledge_intent, retrieve_chunks,
+     generate_draft, format_answer}
+)
+
+PIPELINE_NODE_NAMES: tuple[str, ...] = tuple(n.__name__ for n in PIPELINE)
+
 
 def run_conversation_flow(
     state: ConversationState,
@@ -140,101 +192,14 @@ def run_conversation_flow(
         >>> print(result["answer"])  # Grounded explanation from KB
         >>> print(len(result["retrieved_chunks"]))  # Should be 1-4 chunks
     """
-    pipeline = nodes or (
-        # ═══════════════════════════════════════════════════════════════════════════
-        # STAGE 0: INITIALIZATION (Setup)
-        # Purpose: Ensure all 46 state fields exist with safe defaults
-        # State Modified: All containers initialized (lists→[], dicts→{}, flags→False)
-        # Performance: <5ms (no I/O)
-        # ═══════════════════════════════════════════════════════════════════════════
-        initialize_conversation_state,
-
-        # ═══════════════════════════════════════════════════════════════════════════
-        # STAGE 1: GREETING (First Contact)
-        # Purpose: Portfolia messages first, detect simple greetings
-        # State Modified: answer, is_greeting, pipeline_halt, session_memory.persona_hints
-        # Short-Circuit: Exits if is_greeting=True (user said "hi/hello")
-        # Performance: <50ms (no LLM call)
-        # ═══════════════════════════════════════════════════════════════════════════
-        prompt_for_role_selection,
-        lambda s: handle_greeting(s, rag_engine),
-
-        # ═══════════════════════════════════════════════════════════════════════════
-        # STAGE 1.5: INTENT ROUTING (NEW)
-        # Purpose: Classify message intent before RAG (knowledge vs non-knowledge)
-        # State Modified: message_intent, skip_rag, awaiting_crush_choice
-        # Short-Circuit: Routes to non-RAG handler if skip_rag=True
-        # Performance: ~150ms (fast LLM classification call)
-        # ═══════════════════════════════════════════════════════════════════════════
-        classify_message_intent,
-        lambda s: handle_non_knowledge_intent(s, rag_engine),
-
-        # ═══════════════════════════════════════════════════════════════════════════
-        # STAGE 2: CLASSIFICATION (Understanding Intent)
-        # Purpose: Infer role, detect intent, extract entities
-        # State Modified: role, query_type, query_intent, entities, topic_focus
-        # Performance: ~100ms (regex + keyword matching, no LLM)
-        # ═══════════════════════════════════════════════════════════════════════════
-        classify_role_mode,  # Welcome message routing only
-        classify_intent,
-        detect_conversation_phase,  # Phase tracking (discovery/exploration/synthesis/extended)
-        extract_entities,
-
-        # ═══════════════════════════════════════════════════════════════════════════
-        # STAGE 3: QUERY PREPARATION (Optimize for Retrieval)
-        # Purpose: Clarify vague queries, compose retrieval prompt, set presentation
-        # State Modified: composed_query, depth_level, display_toggles, clarification_needed
-        # Short-Circuit: Exits if clarification_needed=True (user query too vague)
-        # Performance: ~50ms (no LLM, just string manipulation)
-        # ═══════════════════════════════════════════════════════════════════════════
-        assess_clarification_need,
-        ask_clarifying_question,
-        presentation_controller,  # Merged depth + display
-        compose_query,
-
-        # ═══════════════════════════════════════════════════════════════════════════
-        # STAGE 4: RETRIEVAL (Find Relevant Knowledge)
-        # Purpose: pgvector search, validate grounding sufficiency
-        # State Modified: retrieved_chunks, retrieval_scores, grounding_status
-        # Short-Circuit: Exits if grounding_status="insufficient" (low similarity scores)
-        # Performance: ~300ms (pgvector RPC + MMR dedup)
-        # ═══════════════════════════════════════════════════════════════════════════
-        lambda s: retrieve_chunks(s, rag_engine),  # Now includes MMR dedup
-        validate_grounding,
-        handle_grounding_gap,
-
-        # ═══════════════════════════════════════════════════════════════════════════
-        # STAGE 5: GENERATION (Create Answer)
-        # Purpose: LLM generation with hallucination checks
-        # State Modified: draft_answer, answer, hallucination_safe, citations
-        # Performance: ~600ms (Anthropic API call)
-        # ═══════════════════════════════════════════════════════════════════════════
-        lambda s: generate_draft(s, rag_engine),
-        hallucination_check,
-
-        # ═══════════════════════════════════════════════════════════════════════════
-        # STAGE 6: ENRICHMENT (Enhance Answer)
-        # Purpose: Plan actions, format with followups/toggles
-        # State Modified: planned_actions, followup_prompts, hiring_signals
-        # Performance: ~200ms (followup generation via pgvector + string formatting)
-        # ═══════════════════════════════════════════════════════════════════════════
-        plan_actions,  # Now includes hiring detection
-        lambda s: format_answer(s, rag_engine),  # Now includes followup generation
-
-        # ═══════════════════════════════════════════════════════════════════════════
-        # STAGE 7: FINALIZATION (Side Effects & Logging)
-        # Purpose: Execute actions, update memory, log analytics
-        # State Modified: executed_actions, session_memory, analytics_metadata
-        # Always Executed: log_and_notify runs even on short-circuit
-        # Performance: ~50ms (Supabase inserts)
-        # ═══════════════════════════════════════════════════════════════════════════
-        execute_actions,
-        update_memory,  # Now includes affinity tracking
-    )
+    pipeline = nodes or PIPELINE
 
     start = time.time()
     for node in pipeline:
-        result = node(state)
+        if node in _RAG_ENGINE_NODES:
+            result = node(state, rag_engine)
+        else:
+            result = node(state)
         # Some nodes return partial update dicts (designed for LangGraph StateGraph merging).
         # The functional pipeline needs to merge these into the full state.
         if result is not state and isinstance(result, dict):

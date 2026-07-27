@@ -38,6 +38,38 @@ The default runtime executes the LangGraph-style `run_conversation_flow`, so tra
 - Retry logic for failed operations
 - Tool calling capabilities
 
+## 📋 Self-report
+
+`assistant/observability/self_report.py` is the single source of runtime truth
+for the system's self-description (ADR-0001). It produces a snapshot of typed
+facts, each carrying provenance — where it was measured and over what window —
+or an explicit "not enough data" state:
+
+| Fact | Source | Window |
+| --- | --- | --- |
+| `node_count`, `node_names` | the `PIPELINE` constant in `conversation_flow.py` | — |
+| `chunk_count` | `kb_chunks` table | — |
+| `message_volume` | `messages` table | last 7 days |
+| `avg_latency_ms`, `p95_latency_ms` | `messages.latency_ms` | last 7 days, ≥20 samples |
+
+Rules the module enforces:
+
+- **One insufficiency path.** `Fact.insufficient(...)` is the only way a fact
+  reports absence, so "I don't have enough data" is a tested behavior, not a
+  fallback string someone can quietly fill with an invented number (ADR-0002).
+- **p95 is a real percentile** (nearest-rank), never a mean; latency
+  aggregates require at least 20 in-window samples.
+- **An unreachable database degrades to insufficiency, never a crash** —
+  pipeline facts stay provable because they need no I/O.
+- Visitor-facing content renders these facts and nothing else in metric
+  positions; consumers must render honest absence for insufficient facts.
+
+Print the current snapshot:
+
+```bash
+python3 -m assistant.observability.self_report
+```
+
 ## 🚀 Quick Start
 
 ### Prerequisites

@@ -56,6 +56,7 @@ tmp/
 *~
 
 # Local data & scratch
+.scratch/
 data/session_memory.json
 data/*.json
 *.db
