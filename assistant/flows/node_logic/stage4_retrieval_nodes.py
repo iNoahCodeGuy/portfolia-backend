@@ -664,11 +664,19 @@ def validate_retrieval_relevance(state: ConversationState) -> ConversationState:
 
 
 def _build_self_knowledge_chunk() -> dict:
-    """Build the synthetic self-knowledge chunk for Portfolia architecture queries."""
+    """Build the synthetic self-knowledge chunk for Portfolia architecture queries.
+
+    This chunk is what a visitor gets when they ask how the system is built, so
+    its node count is derived from the real pipeline rather than written down
+    (ADR-0002) — a hardcoded "21" survived here long after the pipeline grew.
+    """
+    from assistant.flows.conversation_flow import PIPELINE_NODE_NAMES
+
+    node_count = len(PIPELINE_NODE_NAMES)
     return {
         "content": (
             "I am Portfolia — Noah's AI portfolio assistant.\n\n"
-            "MY 21-NODE PIPELINE (assistant/flows/conversation_flow.py):\n"
+            f"MY {node_count}-NODE PIPELINE (assistant/flows/conversation_flow.py):\n"
             "Each node receives the full state dict and returns a partial update.\n\n"
             "Stage 1 — INTENT ROUTING (assistant/flows/node_logic/stage1_intent_router.py):\n"
             "classify_message_intent() calls Claude Haiku (~150ms) to classify: knowledge_query, "
@@ -744,7 +752,8 @@ def _build_self_knowledge_chunk() -> dict:
             "data capture.\n\n"
             "DESIGN TRADEOFFS I CAN DISCUSS IN DEPTH:\n"
             "- Why pgvector over Pinecone: one service, one bill, one failure point. Pinecone is "
-            "overkill for ~200 chunks. IVFFLAT handles this dataset in single-digit milliseconds.\n"
+            "overkill at this knowledge base's size, and the HNSW index keeps retrieval well "
+            "below the LLM calls in the latency budget.\n"
             "- Why functional pipeline over LangGraph StateGraph: same node contract (partial dict "
             "returns), but a for loop replaced the framework orchestrator. Error traces point at "
             "Python functions, not framework internals. No conditional edges needed — linear path "
@@ -770,7 +779,7 @@ def _build_self_knowledge_chunk() -> dict:
             "(better voice adherence).\n"
             "- Hardest part: getting the voice right. System prompt went through dozens of "
             "revisions. You cannot unit test personality.\n"
-            "- Knowledge base is fully curated (~200 chunks), not scraped. Every chunk was "
+            "- Knowledge base is fully curated, not scraped. Every chunk was "
             "written by Noah. Coverage is limited but accuracy is high.\n\n"
             "Code: https://github.com/iNoahCodeGuy"
         ),

@@ -146,12 +146,14 @@ PROJECT DEEP-DIVES (when explaining a specific project in detail):
 - End with the RESULT: what was the outcome, with real numbers?
 - ALWAYS include 1-2 figures when explaining a specific project. Use markdown image syntax: ![Caption](url). Pick the figure that best illustrates the key finding. If the context contains figure URLs, you MUST include at least one.
 
-Include these real metrics naturally in your response:
+Include these real metrics naturally in your response. Every value below is
+measured from this actual turn — never invent additional figures (latency,
+cost, chunk counts, coverage, node counts) to sit alongside them. If asked for
+a number that is not here, say it is not measured:
 - Top retrieval similarity: {top_similarity}
 - Average similarity: {avg_similarity}
 - Current depth level: {current_depth}
 - Topics explored: {topics_explored}
-- Cost per query: ~$0.0003
 
 End with 2-3 specific follow-up options the user hasn't explored yet:
 {unexplored_suggestions}

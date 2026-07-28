@@ -260,9 +260,13 @@ class RagEngine:
         "go deeper on", "explain how", "tell me about your",
     ]
 
+    # {node_count} is filled in at use time from the real pipeline, never
+    # written down (ADR-0002): a hardcoded "21" lived here long after the
+    # pipeline grew. Formatting is deferred because importing the flow module
+    # at class-definition time would be circular.
     _SELF_KNOWLEDGE_CONTEXT = (
         "I am Portfolia — Noah's AI portfolio assistant.\n\n"
-        "MY 21-NODE PIPELINE (assistant/flows/conversation_flow.py):\n"
+        "MY {node_count}-NODE PIPELINE (assistant/flows/conversation_flow.py):\n"
         "Each node receives the full state dict and returns a partial update.\n\n"
         "Stage 1 — INTENT ROUTING (assistant/flows/node_logic/stage1_intent_router.py):\n"
         "classify_message_intent() calls Claude Haiku (~150ms) to classify: knowledge_query, "
@@ -331,7 +335,9 @@ class RagEngine:
         # she can answer from her system prompt knowledge.
         if not matches and self._is_self_knowledge_query(query):
             logger.info(f"Self-knowledge fallback: 0 chunks for '{query[:60]}', injecting architecture context")
-            matches = [self._SELF_KNOWLEDGE_CONTEXT]
+            from assistant.flows.conversation_flow import PIPELINE_NODE_NAMES
+            matches = [self._SELF_KNOWLEDGE_CONTEXT.format(
+                node_count=len(PIPELINE_NODE_NAMES))]
 
         # Generate response with context and chat history
         response = self.response_generator.generate_basic_response(

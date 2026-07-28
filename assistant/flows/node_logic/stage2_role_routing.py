@@ -63,7 +63,7 @@ def _get_welcome_message(role_mode: str) -> str:
 
             **Stateless agent coordination.** The entire pipeline is serverless-compatible — every request reconstructs state from conversation history. Multi-step workflows (crush confessions, contact capture) use marker-based state machines recovered from the transcript on each turn. No Redis, no server-side sessions, no sticky routing.
 
-            **Knowledge base engineering.** The curated KB is ~200 chunks across 12 domain-specific CSVs. Each chunk is authored for retrieval quality — not scraped or auto-generated. The migration pipeline handles embedding generation, batching, and Supabase insertion. Adding new knowledge is: write Q&A pairs, run the migration script, done.
+            **Knowledge base engineering.** The KB is curated across domain-specific CSVs. Each chunk is authored for retrieval quality — not scraped or auto-generated. The migration pipeline handles embedding generation, batching, and Supabase insertion. Adding new knowledge is: write Q&A pairs, run the migration script, done.
 
             Pick any layer and I'll go deeper on how the pattern transfers to enterprise scale — or ask about one of Noah's other projects."""),
 

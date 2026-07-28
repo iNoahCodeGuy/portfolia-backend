@@ -741,7 +741,9 @@ def format_answer(state: ConversationState, rag_engine: RagEngine) -> Dict[str, 
 
     # Cost/latency/grounding metrics
     if "include_metrics_block" in action_types:
-        metrics, source = content_blocks.cost_latency_grounded_block()
+        from assistant.observability.self_report import SelfReporter
+        metrics, source = content_blocks.cost_latency_grounded_block(
+            SelfReporter().snapshot())
         metrics_lines = "\n".join(f"- {m}" for m in metrics)
         sections.append("")
         sections.append(f"**Cost · Latency · Grounding**\n{metrics_lines}\n_Source: {source}_")

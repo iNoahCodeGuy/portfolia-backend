@@ -1,11 +1,56 @@
-"""Content block generators for enterprise-focused conversation responses."""
+"""Content block generators for enterprise-focused conversation responses.
+
+Visitor-facing prose lives here, so this module is documentation as much as
+code — held to the same truth standard as anything published (ADR-0002).
+Every latency, count, percentage, and cost a visitor sees is rendered from a
+SelfReport snapshot; none is written as a literal. When the snapshot lacks a
+fact, blocks say so rather than filling the gap with a plausible number.
+
+Blocks that need measurements take `report: SelfReport` and stay pure
+functions of it, which is what makes them testable without any doubles.
+"""
 
 from __future__ import annotations
 
 from typing import Iterable, List, Tuple
 
 from assistant.config.supabase_config import supabase_settings
-from assistant.analytics.supabase_analytics import supabase_analytics
+from assistant.observability.self_report import Fact, SelfReport
+
+#: What a block says when the snapshot cannot back a number.
+_NO_DATA = "not enough data yet"
+
+
+def _measured(fact: Fact, unit: str = "") -> str:
+    """Render a fact's value, or an honest absence — never a substitute.
+
+    Only safe where the result stands alone (a table cell, a list item).
+    Inlined mid-sentence it produces "holding not enough data yet knowledge
+    chunks", so sentences use the phrase helpers below instead.
+    """
+    if not fact.sufficient:
+        return _NO_DATA
+    return f"{fact.value}{unit}"
+
+
+def _phrase(fact: Fact, present: str, absent: str) -> str:
+    """Pick a grammatical clause for a fact's presence or absence.
+
+    `present` is formatted with the fact's value as {value}.
+    """
+    return present.format(value=fact.value) if fact.sufficient else absent
+
+
+def _latency_sentence(report: SelfReport) -> str:
+    """One sentence about measured latency, or one admitting there is none."""
+    if not report.avg_latency_ms.sufficient:
+        return (f"I can't report latency yet — {report.avg_latency_ms.insufficient_reason}. "
+                "I'd rather say that than quote a number I didn't measure.")
+    window = report.avg_latency_ms.window or "the measured window"
+    return (f"Measured end-to-end latency over {window}: "
+            f"{report.avg_latency_ms.value} ms average, "
+            f"{report.p95_latency_ms.value} ms at p95, across "
+            f"{_measured(report.message_volume)} turns.")
 
 
 def render_block(
@@ -36,17 +81,17 @@ def render_block(
 
 
 def engineering_sequence_diagram() -> str:
-    """ASCII diagram showing the core LangGraph sequence for engineers."""
+    """ASCII diagram showing the core node sequence for engineers."""
 
     diagram_lines = [
         "```",
         "User Query",
         "  │",
-        "  ├─ classify_intent",
-        "  ├─ depth_controller",
-        "  ├─ display_controller",
-        "  ├─ retrieve_chunks",
-        "  ├─ generate_draft (single LLM call)",
+        "  ├─ classify_message_intent   (Haiku; non-knowledge intents skip retrieval)",
+        "  ├─ presentation_controller",
+        "  ├─ retrieve_chunks           (pgvector via match_kb_chunks)",
+        "  ├─ validate_grounding",
+        "  ├─ generate_draft            (single Sonnet call)",
         "  └─ format_answer → actions/logging",
         "```",
     ]
@@ -60,7 +105,7 @@ def enterprise_adaptation_diagram() -> str:
         "```",
         "[Portfolia Core] --RAG--> [Supabase Vector Store]",
         "       │                             │",
-        "       ├─ role adapters              ├─ analytics views",
+        "       ├─ intent router              ├─ analytics tables",
         "       │                             │",
         "       └─ action bus ----> [Enterprise APIs / CRM]",
         "```",
@@ -68,39 +113,25 @@ def enterprise_adaptation_diagram() -> str:
     return "\n".join(diagram_lines)
 
 
-def cost_latency_grounded_block() -> Tuple[List[str], str]:
-    """Summarize cost, latency, and grounding metrics with fallback."""
+def cost_latency_grounded_block(report: SelfReport) -> Tuple[List[str], str]:
+    """Summarize measured latency and volume, or admit the absence of both.
 
-    try:
-        insights = supabase_analytics.get_user_behavior_insights(days=7)
-        total_messages = insights.get("total_messages", 0)
-        if total_messages:
-            avg_latency = insights.get("avg_latency_ms", 0)
-            by_role = insights.get("by_role", [])
-            success_weighted = 0.0
-            for role_stats in by_role:
-                count = role_stats.get("count", 0)
-                success_rate = role_stats.get("success_rate", 0.0)
-                success_weighted += count * success_rate
-            success_rate = success_weighted / total_messages if total_messages else 0.0
-            bullets = [
-                f"Average latency (7d): {avg_latency} ms across {total_messages} turns.",
-                f"Successful responses (7d): {success_rate:.1%} completion rate.",
-                "Per-turn OpenAI cost: ≈$0.0003 (embedding + generation).",
-            ]
-            source = "Live Supabase analytics (last 7 days)"
-            return bullets, source
-    except Exception as exc:  # pragma: no cover - fallback path tested separately
-        fallback_reason = str(exc)
+    Cost per turn is deliberately absent: nothing in the system measures it,
+    so there is no honest number to show (ADR-0002).
+    """
 
     bullets = [
-        "Average latency holds around 1.3 s based on October QA runs.",
-        "Grounded answers stay above 94% (retrieval logs review).",
-        "Per-turn cost: ≈$0.0003 from pgvector + Claude Haiku usage.",
+        f"Average latency: {_measured(report.avg_latency_ms, ' ms')}.",
+        f"p95 latency: {_measured(report.p95_latency_ms, ' ms')}.",
+        f"Turns measured: {_measured(report.message_volume)}.",
     ]
-    source = "QA snapshot (cached)"
-    if 'fallback_reason' in locals() and fallback_reason:
-        source = f"{source} · {fallback_reason}"
+    # The source line must not claim measurement when nothing was measured —
+    # that is the same lie as an invented number, just one level up.
+    if report.avg_latency_ms.sufficient:
+        window = report.avg_latency_ms.window or "the measured window"
+        source = f"Measured from {report.avg_latency_ms.source} ({window})"
+    else:
+        source = f"No measurement available — {report.avg_latency_ms.insufficient_reason}"
     return bullets, source
 
 
@@ -145,11 +176,12 @@ def data_collection_table() -> str:
     return (
         "| Dataset | Purpose | Capture | Notes |\n"
         "| --- | --- | --- | --- |\n"
-        "| messages | Conversation transcripts | query, answer, latency, tokens | Drives feedback + analytics |\n"
+        "| messages | Conversation transcripts | query, answer, latency, tokens | Drives analytics + my self-reported metrics |\n"
         "| retrieval_logs | Retrieved KB chunks | chunk_ids, scores, grounded | Evaluates retrieval quality |\n"
         "| feedback | Ratings & comments | rating, comment, email opt-in | Triggers outreach + improvements |\n"
         "| links | Resource shortcuts | resume, linkedin, github URLs | Used by resume/link offers |\n"
-        "| confessions | Anonymous messages | name, contact, message, anonymity | Powers Confess role alerts |"
+        "| crush_confessions | Confession flow submissions | name, contact, message, anonymity | Fires the SMS alert |\n"
+        "| recruiter_leads | Contact-capture submissions | name, contact, company, context | Fires the lead notification |"
     )
 
 
@@ -174,7 +206,7 @@ def purpose_block() -> str:
     """
     return """Let me tell you what I'm really about.
 
-My mission? Provide a role-aware assistant that answers complex questions with grounded citations. No hallucinations, just facts.
+My mission? Answer complex questions from a curated knowledge base, grounded in retrievable chunks rather than improvisation — and say so plainly when I don't have the material to answer.
 
 For enterprises, I demonstrate Noah's ability to blend agentic tooling with RAG to solve real business workflows. Think faster decision support for teams evaluating policies, technical documentation, or customer scenarios.
 
@@ -196,7 +228,7 @@ All my embeddings live in a centralized Supabase Postgres database with the pgve
 The migration scripts are deterministic and idempotent. When Noah updates the knowledge base, the script chunks documents → generates embeddings → stores them with content hashes. If the hash hasn't changed, it skips re-embedding. This means content stays versioned, deployments are reproducible, and there's no mysterious data drift between environments.
 
 📊 Analytics & Observability
-Five Supabase tables track everything: `messages` (queries + answers), `retrieval_logs` (chunk IDs + similarity scores), `feedback` (user ratings), `links` (resume/LinkedIn URLs), and `confessions` (anonymous messages). This feeds continuous improvement — I literally measure which question types I answer well versus poorly, then Noah tunes the system accordingly.
+Supabase tables record what happens: `messages` (queries, answers, latency), `retrieval_logs` (chunk IDs + similarity scores), `feedback` (ratings), `links` (resume/LinkedIn URLs), plus the capture tables `crush_confessions` and `recruiter_leads`. Row-level security is enabled on the tables holding visitor data, with access restricted to the service role. This is also where my self-reported numbers come from — when I tell you my latency, I'm reading it from here.
 
 Here's why this matters: in enterprise deployments, you need audit trails. Legal compliance, model evaluation, prompt engineering experiments — all require historical data. The architecture supports multi-tenant Row Level Security (RLS), so enterprises can deploy one system across multiple business units with data isolation.
 
@@ -212,7 +244,7 @@ def enterprise_adaptability_block() -> str:
     return """Here's what makes this production-ready for enterprise scale.
 
 🏢 Infrastructure
-Containerize the Vercel services or move into Kubernetes for regional redundancy and traffic shaping. Scale horizontally as load increases.
+The backend already ships as a Docker image, so moving it to Kubernetes or another orchestrator for regional redundancy and traffic shaping is a deployment change rather than a rewrite.
 
 🔒 Security
 Layer in SSO, secrets management, and dedicated vector clusters to satisfy enterprise governance. Zero-trust architecture from the ground up.
@@ -223,34 +255,6 @@ Swap action nodes to integrate ticketing systems, CRM, or observability stacks w
 Would you like me to show the service factory pattern that makes swapping components this easy?"""
 
 
-def architecture_snapshot() -> str:
-    """Generate architecture overview for technical stakeholders.
-
-    Returns:
-        Conversational architecture explanation with clean visual hierarchy.
-    """
-    return """Perfect — let me walk you through how I'm built. Think of it as layers of a production system, each solving a specific problem.
-
-🧠 Backend (Python + LangGraph)
-This is where orchestration happens. When you ask me a question, LangGraph routes it through a series of reasoning nodes — embedding your query, searching my knowledge base, generating the answer, and logging everything for observability. It's modular by design, so each node has a single responsibility and can be tested independently.
-
-💾 Data Layer (Supabase + pgvector)
-My memory lives here. Noah took every piece of his career history and technical knowledge, chunked it into meaningful segments, converted each into a 1536-dimensional vector embedding, and stored it in Supabase with pgvector. When you ask a question, I perform cosine similarity search to find the most relevant chunks — that's what keeps my answers grounded in real data, not hallucinations.
-
-🤖 RAG Engine (Anthropic Claude Sonnet 4.5)
-This is where reasoning happens. I take the retrieved context chunks, combine them with your question and conversation history, then pass everything to Claude Sonnet 4.5 with a temperature of 0.7 for conversational but grounded responses. The LLM generates an answer that's auditable — every claim traces back to a specific knowledge chunk.
-
-🎨 Frontend (Next.js + Streamlit)
-The interface bridges production and prototype. Next.js powers the deployed Vercel version you're using right now, while Streamlit handles local development and rapid iteration. Session management is UUID-based, conversation history lives client-side.
-
-⚙️ Testing + Deployment
-I run 98% test coverage via pytest, with mocked external dependencies so tests stay fast and deterministic. The CI/CD pipeline deploys automatically through Vercel's serverless environment — every push triggers tests, builds, and deployment with zero downtime.
-
-Here's why this matters: this same architecture pattern scales to customer support bots, internal documentation assistants, and sales enablement tools. The modular design means you can swap components — replace Supabase with Pinecone, Claude with GPT, Vercel with AWS Lambda — without rewriting the orchestration logic.
-
-Would you like me to visualize how the data flows through these layers, or dive deeper into the RAG pipeline?"""
-
-
 def enterprise_fit_explanation() -> str:
     """Explain how the product fits enterprise use cases.
 
@@ -258,8 +262,10 @@ def enterprise_fit_explanation() -> str:
         Paragraph explaining role routing and scalability for major enterprises.
     """
     return (
-        "A role router lets a major enterprise send each message to the right compliance-approved persona, "
-        "keeping answers auditable while scaling to managed vector databases, event queues, and downstream systems."
+        "The same shape transfers: classify each message before retrieving, answer only from "
+        "an approved knowledge base, and let the pipeline — not the model — decide when a real "
+        "action fires. That keeps answers auditable while the storage and messaging layers "
+        "underneath scale to managed vector databases, event queues, and downstream systems."
     )
 
 
@@ -271,21 +277,21 @@ def stack_importance_explanation() -> str:
     """
     return """Let me explain why Noah chose each piece of this stack — every decision solves a specific problem.
 
-🎨 Frontend (Static site + Streamlit)
-The dual interface serves two audiences. Streamlit gives Noah rapid prototyping — he can test new features locally in minutes without deployment overhead. Next.js provides the production-ready interface you're using now — server-side rendering, edge optimization, professional UX. This separation means he can experiment freely without breaking the deployed version.
+🎨 Frontend (Next.js on Vercel)
+Server-side rendering and a managed deployment target, so the chat UI is one `git push` from live. It talks to the backend over a single `POST /chat`, which keeps the contract between them small enough to reason about.
 
-⚙️ Backend (Python serverless + LangGraph)
-Python serverless functions on Vercel eliminate infrastructure management — no EC2 instances to patch, no load balancers to configure. LangGraph provides the orchestration layer, routing queries through modular nodes (classify → retrieve → generate → log) with clean separation of concerns. When Noah needs to add a new capability — say, sentiment analysis or language detection — he adds a new node without touching existing logic.
+⚙️ Backend (FastAPI in Docker on Railway)
+A long-running container rather than serverless functions. That choice matters: the pipeline holds a warm client pool and a loaded retriever, and cold-start penalties on every request would show up directly in latency. Orchestration is a LangGraph-style functional pipeline — modular nodes with clean separation, but no graph engine at runtime, because the graph library was doing nothing the plain function loop wasn't.
 
 📊 Retrieval & Data (Supabase Postgres + pgvector)
-This is the controversial choice. Most AI startups use dedicated vector databases like Pinecone or Weaviate. Noah went with pgvector because it centralizes everything in Postgres — embeddings, analytics, user data, all queryable with SQL. This simplifies auditing, enables complex joins (e.g., "show me all queries from technical hiring managers with >0.9 similarity scores"), and costs way less at current scale. When the system hits 100k+ daily users, migrating to a dedicated vector DB is a one-week project because the retrieval interface is abstracted.
+This is the controversial choice. Most AI startups reach for a dedicated vector database like Pinecone or Weaviate. Noah went with pgvector because it centralizes everything in Postgres — embeddings, analytics, and visitor data, all queryable with SQL. That simplifies auditing and enables joins a separate vector store can't do. The retrieval interface is abstracted, so moving to a dedicated vector DB later is a contained change.
 
-🔍 Observability & Models (LangSmith + compat layer)
-LangSmith traces every LLM call — prompt, response, latency, tokens, cost. This is critical for debugging ("Why did the system say X?") and optimization ("Which prompts perform best?"). The langchain_compat layer abstracts model providers, so swapping OpenAI for Anthropic or Llama is a config change, not a codebase rewrite.
+🔍 Observability & Models
+LangSmith traces every LLM call — prompt, response, latency, tokens. That's what makes "why did the system say X?" answerable. Claude Sonnet 4.5 generates; Claude Haiku classifies intent, because classification is a cheap, fast decision that shouldn't pay generation prices.
 
-Here's the payoff: this stack costs $25/month right now. At 100k daily users with caching, it's $270/month. Compare that to Pinecone + GPT-4 at $850/month for the same scale. The modular design means you can optimize each layer independently — replace just the vector store, or just the LLM, without touching the orchestration.
+I'm not going to quote you a monthly cost or a competitor comparison. Nothing here measures either one, and a confident-sounding number I didn't measure is worth less than admitting that.
 
-Curious about the cost-benefit breakdown, or want to see how the service factory pattern makes swapping components trivial?"""
+Want to see how the service layer makes swapping components straightforward?"""
 
 
 def mma_fight_link() -> str:
@@ -385,24 +391,21 @@ def qa_strategy_block() -> str:
     """
     return """Quality isn't optional — here's how Noah built confidence into every layer.
 
-✅ Automated regression tests
-14 scenarios covering analytics display, prompt deduplication, professional formatting, and code validation. All passing in ~1.2s.
+✅ Hermetic test suite
+The default suite runs with no network and no API keys: model and database calls are served by test doubles, so every push runs the whole thing for free. Live evaluations that hit real APIs are a separate, opt-in selection.
 
 🛡️ Pre-commit hooks
-Block emoji headers, duplicate prompts, and raw data dumps before code lands. Quality gates at commit time, not deployment time.
+The suite runs before a commit lands, alongside whitespace and merge-conflict checks. Quality gates at commit time, not deployment time.
 
-🔄 CI/CD quality gates
-GitHub Actions stop merges that violate conversation standards. Nothing broken reaches production.
+🔄 CI on every push
+GitHub Actions runs the hermetic suite on both repos. A scheduled workflow also probes production twice a week with a real question and asserts the answer is grounded — that turns silent retrieval degradation into a red run instead of a quiet failure nobody notices.
 
-📊 Production monitoring
-Checks success rate, latency, and formatting compliance every day. Alert on degradation before users notice.
+📏 Truthfulness guards
+Tests assert that documentation matches the code: the README's claimed embedding model must be the one the retriever uses, cited paths must exist, and retired stack names can't reappear.
 
-📚 Documentation
-Everything's in docs/QUALITY_ASSURANCE_STRATEGY.md to keep the team aligned.
+I'm not going to give you a coverage percentage or a test count — those drift the moment someone adds a file, and I'd rather point you at the suite than quote a number I can't verify as I say it.
 
-Net result? New features cannot break conversation quality without being caught immediately.
-
-Want to see the test suite, or explore how monitoring detects regressions?"""
+Want to see the test suite, or how the grounding checks work?"""
 
 
 def role_switch_suggestion(target_role: str) -> str:
@@ -560,33 +563,28 @@ def format_availability_mention(mention: str) -> str:
 # examples. See docs/context/PORTFOLIA_LANGGRAPH_CONTEXT.md for full specification.
 
 
-def rag_pipeline_explanation() -> str:
-    """Generate detailed RAG pipeline explanation using self as example.
-
-    Returns:
-        Conversational explanation of the RAG pipeline with live metrics.
-    """
-    return """Perfect — let me show you what happens under the hood when you ask me a question. This is the full retrieval-augmented generation pipeline in action.
+def rag_pipeline_explanation(report: SelfReport) -> str:
+    """Explain the retrieval pipeline, with counts and latency measured."""
+    return f"""Perfect — let me show you what happens under the hood when you ask me a question. This is the full retrieval-augmented generation pipeline in action.
 
 🔹 Query Embedding (text-embedding-3-small)
-First, I convert your question into a 1536-dimensional vector using OpenAI's embedding model. This captures the semantic meaning of your query — so "What's your backend?" and "How's your system designed?" map to similar vectors even though the words are different. Cost is $0.00001 per query, latency around 45ms.
+First, I convert your question into a 1536-dimensional vector using OpenAI's embedding model. This captures the semantic meaning of your query — so "What's your backend?" and "How's your system designed?" map to similar vectors even though the words are different.
 
 🔹 Vector Search (pgvector in Supabase)
-Next, I compare your query embedding against 847 knowledge chunks stored in Supabase using cosine similarity. The SQL operator is `embedding <=> $query_vector` — lower distance means higher relevance. I only return the top 3 matches above a 0.50 similarity threshold (with a 0.30 fallback for broader recall). This takes about 850ms with IVFFLAT indexing (upgrading to HNSW would drop it to ~200ms).
+Next, I compare your query embedding against {_phrase(report.chunk_count, "{value} knowledge chunks", "the knowledge chunks")} stored in Supabase using cosine similarity, through the `match_kb_chunks` RPC. Lower distance means higher relevance. I return the top matches above a 0.50 similarity threshold, with a 0.30 fallback for broader recall. The index is HNSW.
 
 🔹 Context Assembly
 I take the matched chunks, concatenate them with proper citations, add conversation history for continuity, and build the LLM prompt. This is where grounding happens — every fact I state comes from a specific chunk ID I can trace back to.
 
 🔹 LLM Generation (Claude Sonnet 4.5)
-I pass the assembled context to Anthropic Claude Sonnet 4.5 with temperature 0.7 for conversational, grounded responses. The LLM generates your answer using only the retrieved information — no improvisation, no hallucinations.
+I pass the assembled context to Anthropic Claude Sonnet 4.5. The answer is built from the retrieved information rather than improvised.
 
 🔹 Analytics Logging
-Finally, I store the query, answer, latency, similarity scores, and token counts to Supabase. This enables performance monitoring, A/B testing, and continuous quality improvements. I literally measure which types of questions I answer well versus poorly.
+Finally, I store the query, answer, latency, and token counts to Supabase. That's what lets me answer questions about my own performance with measurements instead of guesses.
 
-Total end-to-end latency: 2.3s average (p95: 3.8s)
-Cost per query: $0.0003 (that's 3000 queries per dollar)
+The whole thing runs as {_phrase(report.node_count, "{value} nodes", "a sequence of nodes")}. {_latency_sentence(report)}
 
-This part always fascinates me — the entire pipeline is observable, traceable, and testable. You can A/B test different embedding models, tune the similarity threshold, experiment with different LLMs, all without changing the orchestration logic.
+I don't track cost per query, so I can't give you that one — it isn't measured, and I'd rather say so than invent it.
 
 Would you like me to show the actual SQL query I run for vector search, or explain how the grounding system prevents hallucinations?"""
 
@@ -598,202 +596,133 @@ def pgvector_query_example() -> str:
         Formatted SQL query with inline comments.
     """
     return """
-**Here's the exact SQL query I run for semantic search:**
+**Here's the vector search I run.** It goes through a Supabase RPC rather than
+raw SQL from the application, so the query plan lives with the schema:
 
 ```sql
--- Semantic search using pgvector cosine distance
+-- match_kb_chunks: cosine similarity over the embedded knowledge base
 SELECT
   id,
-  chunk_text,
-  (embedding <=> $1::vector) AS similarity_score,
-  source_file,
-  chunk_index
+  doc_id,
+  section,
+  content,
+  1 - (embedding <=> query_embedding) AS similarity
 FROM kb_chunks
-WHERE (embedding <=> $1::vector) < 0.25  -- similarity threshold (0.25 = ~0.75 similarity)
-ORDER BY similarity_score ASC  -- lower distance = higher similarity
-LIMIT 3;
+WHERE 1 - (embedding <=> query_embedding) > match_threshold
+ORDER BY embedding <=> query_embedding   -- lower distance first
+LIMIT match_count;
 ```
 
 **Explanation**:
-- `<=>` is pgvector's cosine distance operator
-- Lower distance (0-1) means higher similarity
-- Threshold 0.25 = we only return chunks with >75% similarity
-- Results ordered by relevance (most similar first)
+- `<=>` is pgvector's cosine distance operator; `1 - distance` gives similarity
+- The primary threshold is 0.50, with a 0.30 fallback pass for broader recall
+  when the strict pass returns too little
+- The index is HNSW — chosen after an IVFFLAT index built on an empty table
+  produced degenerate centroids and near-random retrieval, which is its own
+  story
 
-**Performance**:
-- IVFFLAT index scan: ~850ms for 847 chunks
-- Upgrade to HNSW would drop to ~200ms (planned for scale)
+I won't quote you a query latency here: only end-to-end turn latency is
+measured, so a per-query number would be invented.
 """
 
 
-def conversation_flow_diagram() -> str:
-    """Generate conversation flow diagram showing node execution.
+def conversation_flow_diagram(report: SelfReport) -> str:
+    """Render the pipeline from its real node list, in execution order."""
+    if not report.node_names.sufficient:
+        return f"\nI can't read my own pipeline definition right now — {_NO_DATA}.\n"
 
-    Returns:
-        ASCII/Markdown diagram of conversation pipeline.
-    """
-    return """
-**My Conversation Pipeline** (LangGraph-inspired modular flow):
+    names = report.node_names.value
+    steps = "\n".join(f"   ↓\n{name}" for name in names)
+
+    return f"""
+**My Conversation Pipeline** ({_measured(report.node_count)} nodes, LangGraph-style, generated from the pipeline definition itself):
 
 ```
 User Query
+{steps}
    ↓
-classify_query
-├─ Detect intent (technical/career/data/mma/fun)
-├─ Expand vague queries ("skills" → "Noah's technical skills...")
-└─ Set query_type, teaching_moment flags
-   ↓
-retrieve_chunks
-├─ Generate query embedding
-├─ Search pgvector (cosine similarity)
-└─ Return top 3 matches with scores
-   ↓
-generate_answer
-├─ Assemble context (chunks + history)
-├─ Call Claude Sonnet 4.5 with role-specific prompt
-└─ Return grounded answer
-   ↓
-plan_actions
-├─ Detect if resume offer needed
-├─ Check if analytics should display
-└─ Plan side effects (email, SMS, storage)
-   ↓
-execute_actions
-├─ Send emails (Resend service)
-├─ Send SMS (Twilio service)
-└─ Store files (Supabase Storage)
-   ↓
-log_and_notify
-├─ Store to messages table
-├─ Log to retrieval_logs
-└─ Trace to LangSmith
+log_and_notify   (post-loop: always runs, even on short-circuit)
 ```
 
 **Key Design Decisions**:
-- **Modular nodes**: Each node has single responsibility (SRP)
-- **Immutable state**: ConversationState dataclass, no mutation
-- **Graceful degradation**: Services handle missing API keys
-- **Observable**: Every step traced to LangSmith
+- **Classify before retrieve**: greetings and special flows skip the vector search entirely
+- **Partial updates**: each node returns a dict the loop merges into the state
+- **Deterministic side effects**: the pipeline fires SMS/email/database writes, not the model
+- **Observable**: LLM calls traced to LangSmith; each turn's latency recorded
+
+This list is read from the running pipeline, so it can't drift from what actually executes.
 """
 
 
-def performance_metrics_table() -> str:
-    """Generate example performance metrics table.
+def performance_metrics_table(report: SelfReport) -> str:
+    """Report measured end-to-end latency, or say plainly that it isn't known.
 
-    Returns:
-        Conversational explanation with performance breakdown table.
+    Per-node breakdown is not shown because nothing measures it yet — the
+    orchestrator times the whole turn, not each node.
     """
-    return """Here's my performance breakdown from the last 7 days (1,247 queries):
+    if not report.avg_latency_ms.sufficient:
+        return f"""Here's what I can actually measure about my own performance.
 
-| Node | Avg Latency | % of Total | Status |
-|------|-------------|------------|--------|
-| classify_query | 50ms | 2% | ✅ Fast |
-| retrieve_chunks | 850ms | 37% | ⚠️ Bottleneck |
-| generate_answer | 1,200ms | 52% | ✅ Expected |
-| plan_actions | 50ms | 2% | ✅ Fast |
-| execute_actions | 150ms | 7% | ✅ Fast |
-| log_and_notify | 50ms | 2% | ✅ Fast |
+Turns recorded in the last 7 days: {_measured(report.message_volume)}.
 
-Total p95 latency: 3.8s (target: <3s)
-Success rate: 93.8%
-Avg similarity score: 0.81 (high relevance)
+Average and p95 latency: {_NO_DATA} — {report.avg_latency_ms.insufficient_reason}. I'd rather tell you that than quote a number I didn't measure.
 
-The bottleneck is pgvector's IVFFLAT index scan at 850ms. Upgrading to HNSW indexing would drop that to ~200ms. For production scale, adding Redis caching would save about 60% of queries.
+Per-node timings aren't instrumented yet either; the orchestrator times the whole turn. Want to hear how the measurement layer works instead?"""
 
-Want to see the optimization roadmap, or dive into how caching would work?"""
+    return f"""Here's my measured performance over the last 7 days.
+
+| Metric | Measured |
+|--------|----------|
+| Average end-to-end latency | {_measured(report.avg_latency_ms, ' ms')} |
+| p95 end-to-end latency | {_measured(report.p95_latency_ms, ' ms')} |
+| Turns measured | {_measured(report.message_volume)} |
+
+Source: {report.avg_latency_ms.source} over {report.avg_latency_ms.window}.
+
+Two honest caveats. These are end-to-end numbers — per-node timings aren't instrumented yet, so I can't tell you which stage dominates. And latency is reported only once there are enough samples to be meaningful, which is why you'll sometimes see me decline to answer this at all.
+
+Want to hear how the measurement layer works, or how retrieval is graded?"""
 
 
-def architecture_stack_explanation() -> str:
-    """Generate architecture stack explanation with live examples.
-
-    Returns:
-        Conversational explanation of full stack with clean hierarchy.
-    """
-    return """Let me walk you through my full technical stack — from frontend to observability.
+def architecture_stack_explanation(report: SelfReport) -> str:
+    """Walk the real stack, with counts and latency measured."""
+    return f"""Let me walk you through my full technical stack — from frontend to observability.
 
 🎨 Frontend
-Local development runs on Streamlit for rapid prototyping. Production uses Next.js + Vercel for React SSR and edge functions. Session management is UUID-based, with conversation history stored client-side.
+Next.js on Vercel, serving the chat UI at noahdelacalzada.com. Session management is UUID-based, with conversation history passed back on each turn.
 
 ⚙️ Backend
-Four main API routes: /api/chat, /api/analytics, /api/email, /api/feedback. Orchestration follows a LangGraph-inspired modular pipeline with 7 nodes. State management uses an immutable ConversationState dataclass. Deployment is Vercel serverless with auto-scaling and 10s timeout.
+FastAPI on Railway, running in Docker — `POST /chat` plus a `GET /health` probe. Orchestration is a LangGraph-style functional pipeline{_phrase(report.node_count, " of {value} nodes", "")}: each node takes the state and returns a partial update the loop merges. No graph engine in the hot path.
 
 📊 Data Layer
-Database is Supabase Postgres (hosted, managed). Vector store uses the pgvector extension — currently 847 chunks with IVFFLAT indexing. Five main tables: kb_chunks, messages, retrieval_logs, feedback, links. Storage handles resumes, headshots, and documents via Supabase Storage.
+Supabase Postgres with the pgvector extension, {_phrase(report.chunk_count, "holding {value} knowledge chunks", "holding the knowledge base")} behind an HNSW index. Row-level security is enabled on the tables carrying visitor data.
 
 🏗️ RAG Architecture
-Embeddings use OpenAI text-embedding-3-small (1536 dimensions). Generation runs on Anthropic Claude Sonnet 4.5. Retrieval leverages pgvector cosine similarity search. Every answer cites specific KB chunks for grounding.
+Embeddings use OpenAI text-embedding-3-small (1536 dimensions). Generation runs on Anthropic Claude Sonnet 4.5, with Claude Haiku for intent classification. Retrieval goes through the `match_kb_chunks` RPC, and answers are checked against the chunks they came from.
 
 🧪 QA & Testing
-Framework is pytest with 95%+ coverage. Mocking uses @patch for Supabase, OpenAI, and external services. Edge cases include empty queries, XSS attempts, and concurrent sessions. CI/CD runs through GitHub Actions with automated deployment.
+pytest, hermetic by default — the suite runs with no network and no API keys, and live evaluations are opt-in. CI runs it on every push. I don't report a coverage percentage here because nothing publishes one I could read.
 
 🚀 Observability
-Tracing goes to LangSmith (latency, tokens, errors per query). Analytics use custom Supabase tables for user behavior and query patterns. Monitoring combines Vercel logs and Supabase dashboard. Cost tracking averages $0.0003 per query.
+LangSmith traces LLM calls. Supabase tables record each turn's latency and outcome, which is where the numbers I quote about myself come from. {_latency_sentence(report)}
 
-Enterprise Scalability
-Current dev cost is $25/mo. At 100k daily users with caching, that's $270/mo. Compare that to Pinecone + GPT-4 at $850/mo.
+I don't have cost-per-query or scaling projections for you — nothing measures them, and made-up figures are worse than none.
 
-Want to see the actual code for any of these components, or dive into the cost breakdown?"""
-
-
-def cost_analysis_table() -> str:
-    """Generate cost analysis table comparing architectures.
-
-    Returns:
-        Conversational explanation with cost comparison table.
-    """
-    return """Let me show you the cost breakdown — current dev environment versus production scale versus alternative architectures.
-
-| Component | Current (Dev) | At 100k Daily Users | Alternative (Pinecone + GPT-4) |
-|-----------|---------------|---------------------|-------------------------------|
-| Database | $0 (free tier) | $25/mo (Supabase Pro) | $50/mo (separate Postgres) |
-| Vector Store | $0 (pgvector) | $0 (included) | $280/mo (Pinecone Standard) |
-| Embeddings | $3/mo | $90/mo | $90/mo (same) |
-| LLM | $6/mo | $180/mo (Claude Haiku) | $430/mo (Claude Sonnet) |
-| Hosting | $0 (Vercel Hobby) | $20/mo (Vercel Pro) | $50/mo (AWS ECS) |
-| Total | $9/mo | $270/mo | $850/mo |
-
-Cost per query: $0.0003
-That's $0.00001 for embedding, $0.0002 for generation, $0.0001 for storage and bandwidth.
-
-Optimization strategies that could save even more:
-- Redis caching saves 60% on repeated queries → $108/mo savings
-- Batch embeddings for common questions → $30/mo savings
-- Edge caching for static content → $15/mo savings
-- HNSW indexing gives 4x faster retrieval at the same cost
-
-For enterprise ROI: A human support ticket costs $15 on average. This AI assistant costs $0.0003 per interaction. Break-even is after just 50 interactions. Typical ROI is 5000x cost reduction.
-
-Curious about the scaling strategy, or want to see how caching is implemented?"""
+Want to see the actual code for any of these components?"""
 
 
-def enterprise_scaling_strategy() -> str:
-    """Generate enterprise scaling strategy explanation.
-
-    Returns:
-        Conversational explanation of scaling roadmap across four phases.
-    """
-    return """Let me walk you through how this scales from prototype to enterprise — four distinct phases.
-
-Phase 1: Optimization (0-10k users)
-The current architecture handles this load beautifully. Add Redis caching for hot queries, upgrade to HNSW pgvector indexing, and enable Vercel Pro for provisioned concurrency.
-Cost: $90/mo | Latency: 1.8s avg
-
-Phase 2: Distribution (10k-100k users)
-Now we're getting serious. Add CDN edge caching via Cloudflare, spin up separate read replicas for analytics, implement batch embedding processing, and add rate limiting per user/IP.
-Cost: $270/mo | Latency: 1.5s avg
-
-Phase 3: Multi-Region (100k-1M users)
-Enterprise territory. Deploy to multiple Vercel regions, use Supabase multi-region replication, migrate to HNSW or dedicated Weaviate cluster, and implement circuit breakers for all services.
-Cost: $1,200/mo | Latency: 800ms avg
-
-Phase 4: Dedicated Infrastructure (1M+ users)
-Full production scale. Kubernetes with horizontal pod autoscaling, dedicated vector DB (Weaviate, Qdrant, or Milvus), model caching and quantization, custom LLM fine-tuning.
-Cost: $4,500/mo | Latency: 400ms avg
-
-Key architectural decisions at every phase:
-Keep the modular design so you can swap components without rewriting. Observability first with LangSmith + Grafana at every layer. Graceful degradation with cache + fallback responses. Cost monitoring with alerts on >20% monthly budget increase.
-
-Want to see the Kubernetes deployment manifests, or explore how circuit breakers prevent cascading failures?"""
+# architecture_snapshot() was also deleted. The ticket dispositioned it
+# "Ground", and it was — but it had zero callers anywhere in the repo, so no
+# visitor could ever reach it, and it duplicated architecture_stack_explanation
+# almost entirely. Grounding unreachable prose is upkeep with no payoff; the
+# reachable block carries the same content.
+#
+# cost_analysis_table() and enterprise_scaling_strategy() were deleted here.
+# Both invented every figure they showed — competitor pricing, per-query cost,
+# ROI multiples, and cost/latency projections at user volumes this system has
+# never reached. Nothing measures any of it, so there was no honest version to
+# write (ADR-0002). Cost and scaling questions now fall through to knowledge-
+# base retrieval, which answers them from curated chunks.
 
 
 def code_example_retrieval_method() -> str:
@@ -806,51 +735,40 @@ def code_example_retrieval_method() -> str:
 **Here's my actual retrieval method** (`assistant/retrieval/pgvector_retriever.py`):
 
 ```python
-def retrieve(self, query: str, top_k: int = 3) -> Dict[str, Any]:
-    \"\"\"Retrieve top-k most similar chunks using pgvector.
+def retrieve(
+    self,
+    query: str,
+    top_k: int = 3,
+    threshold: Optional[float] = None,
+    doc_id: Optional[str] = None
+) -> List[Dict[str, Any]]:
+    \"\"\"Retrieve similar chunks from Supabase using pgvector.
 
-    Args:
-        query: User's question
-        top_k: Number of chunks to retrieve
-
-    Returns:
-        Dict with 'chunks', 'matches', 'scores' keys
+    Returns a list of chunk dicts with id, doc_id, section, content,
+    similarity, and metadata.
     \"\"\"
-    # Generate embedding for query
-    embedding = self._embed_query(query)
+    embedding = self.embed(query)
+    if not embedding:
+        return []          # empty embedding short-circuits, never a silent guess
 
-    # Call Supabase RPC function (pgvector similarity search)
     result = self.client.rpc(
-        'match_kb_chunks',  # Stored procedure in Supabase
+        'match_kb_chunks',                       # Supabase stored procedure
         {
             'query_embedding': embedding,
             'match_count': top_k,
-            'similarity_threshold': 0.75
+            'match_threshold': threshold or self.similarity_threshold,
         }
     ).execute()
 
-    # Format results
-    chunks = []
-    for match in result.data:
-        chunks.append({
-            'text': match['chunk_text'],
-            'score': 1 - match['similarity'],  # Convert distance to similarity
-            'source': match['source_file'],
-            'id': match['id']
-        })
-
-    return {
-        'chunks': chunks,
-        'matches': len(chunks),
-        'scores': [c['score'] for c in chunks]
-    }
+    return result.data or []
 ```
 
 **Key Design Patterns**:
-1. **Stored Procedure**: `match_kb_chunks` is a Supabase function (faster than raw SQL)
-2. **Configurable Threshold**: Reject low-similarity matches (avoid hallucinations)
-3. **Return Metadata**: Include source file, chunk ID for citation
-4. **Error Handling**: (not shown) Falls back to keyword search if embedding fails
+1. **Stored procedure**: `match_kb_chunks` keeps the query plan with the schema
+2. **Two thresholds**: a strict 0.50 pass, then a 0.30 fallback for broader recall
+3. **Return metadata**: doc_id and section travel with each chunk, so answers are traceable
+4. **Fail closed**: an empty embedding returns no chunks rather than matching arbitrarily
 
-Want to see the Supabase stored procedure code, or explore the error handling?
+This is condensed from the real method — the signature and RPC call are exact; error
+handling and logging are trimmed. Want the Supabase stored procedure next?
 """

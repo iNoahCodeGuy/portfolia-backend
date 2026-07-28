@@ -96,6 +96,9 @@ INTENT_CLASSIFICATION_PROMPT = """Classify the user's message into TWO values se
 
 IMPORTANT: Personal/private questions are off_topic (salary, address, dating status, etc.)
 IMPORTANT: Questions about "you" referring to Portfolia ARE knowledge_query.
+IMPORTANT: Questions about THIS system's own cost, latency, performance, scaling,
+architecture, or testing are knowledge_query — never off_topic. They are questions
+about Noah's flagship project. Only a person's private details are off_topic.
 IMPORTANT: Mentioning a dating app as a traffic source (e.g., "I came from hinge") is NOT a crush confession. It's small_talk.
 
 Examples:
@@ -123,6 +126,12 @@ Examples:
 - "is Noah available for freelance work?" → knowledge_query|client
 - "found this on upwork" → knowledge_query|client
 - "I want to hire Noah to build something similar" → knowledge_query|client
+- "what does it cost to run you?" → knowledge_query|neutral
+- "how much does this system cost?" → knowledge_query|neutral
+- "what's your p95 latency?" → knowledge_query|neutral
+- "how fast are you?" → knowledge_query|neutral
+- "how would this scale to enterprise?" → knowledge_query|neutral
+- "what's your test coverage?" → knowledge_query|neutral
 
 Respond with ONLY the two values separated by |, nothing else."""
 

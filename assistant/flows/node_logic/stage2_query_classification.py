@@ -140,7 +140,7 @@ AMBIGUOUS_QUERIES = {
     },
     "architecture": {
         "options": ["frontend", "backend", "data layer", "full stack overview"],
-        "context": "Portfolia's architecture (Streamlit+Vercel frontend, LangGraph backend, pgvector data)"
+        "context": "Portfolia's architecture (Next.js frontend on Vercel, FastAPI backend on Railway, Supabase pgvector data)"
     },
     "show me how you work": {
         "options": ["code snippets", "data flow", "system diagram", "high-level explanation"],

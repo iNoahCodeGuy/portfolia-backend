@@ -954,24 +954,31 @@ def generate_draft(state: ConversationState, rag_engine: RagEngine) -> Dict[str,
     runtime_content_block = None
     query_lower = query.lower()
 
+    # Blocks that quote measurements take a snapshot of what the system can
+    # currently prove about itself (ADR-0002). Built once, lazily, only for the
+    # rare runtime-awareness turn — it costs two Supabase reads.
+    def _snapshot():
+        from assistant.observability.self_report import SelfReporter
+        return SelfReporter().snapshot()
+
     # Architecture questions
     if any(kw in query_lower for kw in ["architecture", "how do you work", "how does this work", "system design", "how are you built"]):
         if "rag" in query_lower or "retrieval" in query_lower or "search" in query_lower:
-            runtime_content_block = content_blocks.rag_pipeline_explanation()
+            runtime_content_block = content_blocks.rag_pipeline_explanation(_snapshot())
             runtime_awareness_triggered = True
             logger.info("Runtime awareness: RAG pipeline explanation triggered")
         elif "flow" in query_lower or "pipeline" in query_lower or "nodes" in query_lower:
-            runtime_content_block = content_blocks.conversation_flow_diagram()
+            runtime_content_block = content_blocks.conversation_flow_diagram(_snapshot())
             runtime_awareness_triggered = True
             logger.info("Runtime awareness: Conversation flow diagram triggered")
         else:
-            runtime_content_block = content_blocks.architecture_stack_explanation()
+            runtime_content_block = content_blocks.architecture_stack_explanation(_snapshot())
             runtime_awareness_triggered = True
             logger.info("Runtime awareness: Architecture stack explanation triggered")
 
     # Performance questions
     elif any(kw in query_lower for kw in ["performance", "latency", "speed", "how fast", "metrics", "p95", "p99"]):
-        runtime_content_block = content_blocks.performance_metrics_table()
+        runtime_content_block = content_blocks.performance_metrics_table(_snapshot())
         runtime_awareness_triggered = True
         logger.info("Runtime awareness: Performance metrics table triggered")
 
@@ -987,17 +994,10 @@ def generate_draft(state: ConversationState, rag_engine: RagEngine) -> Dict[str,
         runtime_awareness_triggered = True
         logger.info("Runtime awareness: pgvector query example triggered")
 
-    # Cost questions
-    elif any(kw in query_lower for kw in ["cost", "expensive", "pricing", "how much", "budget"]):
-        runtime_content_block = content_blocks.cost_analysis_table()
-        runtime_awareness_triggered = True
-        logger.info("Runtime awareness: Cost analysis table triggered")
-
-    # Scaling questions
-    elif any(kw in query_lower for kw in ["scale", "scaling", "enterprise", "100k users", "production", "deployment"]):
-        runtime_content_block = content_blocks.enterprise_scaling_strategy()
-        runtime_awareness_triggered = True
-        logger.info("Runtime awareness: Enterprise scaling strategy triggered")
+    # Cost and scaling questions deliberately have NO runtime block: every
+    # figure the old cost/scaling blocks showed was invented, and nothing
+    # measures cost or projects scale. These now fall through to knowledge-base
+    # retrieval, which answers them from curated chunks (ADR-0002).
 
     # =====================================================================
     # BUILD EXTRA INSTRUCTIONS — max 3 blocks to avoid prompt bloat.
