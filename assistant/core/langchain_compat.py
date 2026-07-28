@@ -5,6 +5,10 @@ Provides graceful fallbacks for LangChain imports to handle:
 - Version differences between langchain releases
 - Development environments without full dependencies
 
+It also holds `message_text()`, the one place that knows how to read text
+out of whatever `.invoke()` hands back (AIMessage, plain str, Anthropic
+content blocks).
+
 This isolates import complexity from core RAG logic. Every fallback fails
 loud: silently degraded stand-ins (fake embeddings, echo LLMs, empty
 loaders) corrupt behavior in ways that are far harder to debug than an
@@ -120,6 +124,36 @@ except Exception:
                 self.page_content = page_content
                 self.metadata = metadata or {}
 
+
+def message_text(response: Any) -> str:
+    """Return the text of an LLM response, whatever shape it arrives in.
+
+    `ChatAnthropic.invoke()` returns an AIMessage, not a str — calling
+    `.strip()` on it raises AttributeError, which a broad `except` upstream
+    will happily bury (every edge-case response silently became a canned
+    template that way). Total by construction: never raises, so callers can
+    unwrap outside their error handling and let real bugs surface.
+
+    Handles AIMessage (`.content` str), Anthropic content blocks
+    (`.content` list of `{"type": "text", "text": ...}` dicts), and a bare
+    str from degraded-mode or test doubles.
+    """
+    content = getattr(response, "content", response)
+
+    if isinstance(content, list):
+        # Anthropic content blocks: keep the text ones, drop tool/thinking blocks.
+        parts = []
+        for block in content:
+            if isinstance(block, dict):
+                if block.get("type", "text") == "text":
+                    parts.append(str(block.get("text", "")))
+            else:
+                parts.append(str(getattr(block, "text", block)))
+        content = "".join(parts)
+
+    return content.strip() if isinstance(content, str) else str(content).strip()
+
+
 __all__ = [
     "OpenAIEmbeddings",
     "CSVLoader",
@@ -127,5 +161,6 @@ __all__ = [
     "RetrievalQA",
     "PromptTemplate",
     "ChatAnthropic",
-    "Document"
+    "Document",
+    "message_text"
 ]

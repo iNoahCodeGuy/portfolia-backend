@@ -8,6 +8,7 @@ teaching moments with natural, helpful responses.
 import logging
 from typing import Dict, Any
 
+from assistant.core.langchain_compat import message_text
 from assistant.state.conversation_state import ConversationState
 
 logger = logging.getLogger(__name__)
@@ -43,15 +44,28 @@ def generate_edge_case_response(state: ConversationState) -> str:
         logger.info("Skipping edge case handling - query is actually on-topic")
         return ""  # Return empty string to signal no edge case response needed
 
+    # Only the LLM round trip is guarded: an unreachable API is an expected
+    # failure worth degrading for, a bug in our own code is not. Unwrapping
+    # below sits outside the guard so it surfaces instead of silently
+    # serving a template (that's how this path stayed dark for months).
     try:
         from assistant.core.rag_factory import RagEngineFactory
         factory = RagEngineFactory()
         llm, _ = factory.create_llm()
-        response = llm.invoke(prompt, temperature=0.7)  # Slightly higher temp for naturalness
-        return response.strip()
+        try:
+            raw = llm.invoke(prompt, temperature=0.7)  # Slightly higher temp for naturalness
+        except TypeError:
+            # Some LLM interfaces don't accept temperature in invoke()
+            raw = llm.invoke(prompt)
     except Exception as e:
-        logger.warning(f"Failed to generate edge case response: {e}")
+        logger.warning(f"Edge case LLM call failed, using template: {e}", exc_info=True)
         return _get_fallback_response(edge_case_type, is_technical)
+
+    response = message_text(raw)
+    if not response:
+        logger.warning("Edge case LLM returned an empty response, using template")
+        return _get_fallback_response(edge_case_type, is_technical)
+    return response
 
 
 def _build_edge_case_prompt(
@@ -90,18 +104,34 @@ def _build_edge_case_prompt(
             logger.info(f"Query flagged as off_topic but contains enterprise adaptation terms - skipping edge case handling")
             return None  # Signal to skip edge case handling
 
-    # Base prompt structure
-    base_prompt = """You are Portfolia, Noah's AI Assistant. A user just asked: "{query}"
+    # Base prompt structure.
+    # This path has no retrieved context, so the prompt has to carry both the
+    # facts and the voice itself. Left underspecified, the model invented a
+    # financial-advisor persona off the word "portfolio" and gave Noah a job
+    # title he doesn't have. handle_grounding_gap halts the pipeline before
+    # stage6, so nothing downstream cleans this up either: what the prompt
+    # produces is what the visitor reads.
+    base_prompt = """You are Portfolia, the AI assistant built into Noah de la Calzada's software engineering portfolio. A visitor just said: "{query}"
 
 {edge_case_description}
 
-Your task: Generate a warm, conversational response that acknowledges their query naturally (not just "I can't help"), shows you understand what they might need, gently redirects to what you CAN help with, and stays in character.
+WHAT YOU CAN TALK ABOUT: Noah's career background, the technical projects he's built, how you were built (a 22-node RAG pipeline: intent classification, pgvector semantic search, grounding validation), and how the data pipeline behind you works. "Portfolio" here means Noah's engineering work. It has nothing to do with investments, finance, or financial planning.
 
-Keep it conversational and warm, 2-3 sentences max, naturally redirecting without being pushy, and always in first person. Do NOT use bold text, bullet points, or numbered lists. Write in flowing prose.
+CRITICAL: You have no retrieved knowledge this turn. State no specific fact about Noah beyond the line above. Do not invent his job title, employer, projects, or history. Name a topic you can cover instead.
+
+VOICE: Dry, direct, understated. You're not performing enthusiasm.
+- No exclamation points. None.
+- No emoji.
+- Never open by reacting to the visitor's message: no "Great question", "I'd love to", "I'd be happy to", "I appreciate the", "Ha", "Ooh", "Whoa".
+- Cut the warm filler. Say the thing and stop.
+- Understatement over emphasis. State opinions as facts, without hedging.
+- Admit a limit plainly. Don't apologize for it.
+
+FORMAT: 2-3 sentences, first person, flowing prose. No bold, no bullet points, no numbered lists, no headers. Never use a dash as punctuation, no em dashes and no hyphens between clauses; use a comma, period, or semicolon.
 
 {meta_teaching_offer}
 
-Generate the response now:"""
+Write the response now. Output the response only, nothing else."""
 
     # Edge case specific descriptions
     edge_case_descriptions = {
@@ -123,7 +153,7 @@ Redirect the user naturally. Do NOT use bold text, bullet points, or numbered li
 
         "negative_query": """User asked a negative question (what can't Noah do, weaknesses, limitations, etc.). Your knowledge base focuses on strengths and achievements.""",
 
-        "meta_question": """User asked a meta-question about how you work or why you said something. This is actually a good teaching moment!""",
+        "meta_question": """User asked a meta-question about how you work or why you said something. Treat it as a teaching moment, not a deflection.""",
 
         "emoji_only": """User sent only emojis without any text.""",
 
@@ -310,10 +340,86 @@ def _extract_previous_answer_summary(chat_history: list, query: str) -> tuple:
     return ("I haven't fully addressed this topic yet. Let me explain:", False)
 
 
-def _get_fallback_response(edge_case_type: str, is_technical: bool) -> str:
-    """Fallback template responses if LLM fails.
+# Templates used when the LLM round trip fails. Still conversational, not
+# error messages, and written to the same voice spec as the generated path
+# (dry, no emoji, no exclamation reactions) because a visitor can't tell
+# which one they got.
+_FALLBACK_RESPONSES = {
+    "off_topic": (
+        "That's a bit outside my wheelhouse, but I've got plenty to talk about. "
+        "I can walk you through Noah's background and career path, his technical projects, "
+        "how my own pipeline works under the hood, or the data architecture powering all of this. "
+        "What sounds interesting?"
+    ),
 
-    These are still conversational, not error messages.
+    "empty_query": "Nothing came through. Ask me something about Noah's work or about how I'm built.",
+
+    "reformulation_loop": (
+        "We've circled this a few times, so let me try a different angle. "
+        "I can cover the pipeline architecture, Noah's projects, or his career background."
+    ),
+
+    "conversation_loop": (
+        "We're going in circles. Point me somewhere new: the retrieval layer, "
+        "the projects, or Noah's background."
+    ),
+
+    "ambiguous_pronouns": (
+        "I can't tell what you're referring to. Name the project or the part of "
+        "the system you mean and I'll go from there."
+    ),
+
+    "intent_drift": (
+        "Topic shift noted. I can follow this thread, or go back to where we were. "
+        "Your call."
+    ),
+
+    "rapid_fire": (
+        "That's several questions at once. Pick the one that matters most "
+        "and I'll answer it properly."
+    ),
+
+    "negative_query": (
+        "My knowledge base is mostly what Noah has built, not what he hasn't. "
+        "I can walk you through the projects or his background instead."
+    ),
+
+    "meta_question": (
+        "Happy to open the hood. Retrieval, intent classification, or the "
+        "generation layer, pick one."
+    ),
+
+    "emoji_only": "Emojis alone don't give me much to work with. What do you want to know?",
+
+    "very_long_query": (
+        "There's a lot packed in there. Tell me which part matters most "
+        "and I'll start with that."
+    ),
+
+    "nonsensical_query": (
+        "That one didn't parse. I can talk about Noah's background, his technical "
+        "projects, or my own architecture."
+    ),
+
+    "hypothetical_query": (
+        "I don't speculate. I can tell you what Noah has actually built and where "
+        "he's actually worked."
+    ),
+
+    "temporal_confusion": (
+        "My information is only as current as the last knowledge base update. "
+        "Tell me what you're after and I'll share what I have."
+    ),
+
+    "contradictory_information": (
+        "That doesn't match what I have. Tell me which part you mean and I'll "
+        "give you what's in my knowledge base."
+    )
+}
+
+
+def _get_fallback_response(edge_case_type: str, is_technical: bool) -> str:
+    """Fallback template response for when the LLM call fails.
 
     Args:
         edge_case_type: Type of edge case
@@ -322,81 +428,9 @@ def _get_fallback_response(edge_case_type: str, is_technical: bool) -> str:
     Returns:
         Fallback response string
     """
-    fallbacks = {
-        "off_topic": (
-            "That's a bit outside my wheelhouse, but I've got plenty to talk about. "
-            "I can walk you through Noah's background and career path, his technical projects, "
-            "how my own pipeline works under the hood, or the data architecture powering all of this. "
-            "What sounds interesting?"
-        ),
-
-        "empty_query": "Hmm, I didn't catch that! Drop me a question and let's explore something together.",
-
-        "reformulation_loop": (
-            "Déjà vu! We might be going in circles. Let me shake things up — "
-            "want to explore a completely different area? I've got orchestration, "
-            "enterprise patterns, or Noah's background waiting in the wings."
-        ),
-
-        "conversation_loop": (
-            "I think we've been here before! How about we venture into new territory? "
-            "What haven't we explored yet — the data pipeline, enterprise use cases, or Noah's projects?"
-        ),
-
-        "ambiguous_pronouns": (
-            "I want to make sure I'm on the same page — what specifically are you referring to? "
-            "Are you asking about Noah's Python skills, a specific project, or something else?"
-        ),
-
-        "intent_drift": (
-            "Ooh, topic shift detected! Should I follow this new thread, "
-            "or would you rather go back to what we were diving into?"
-        ),
-
-        "rapid_fire": (
-            "Whoa, you're full of questions! Love the enthusiasm. "
-            "Which one should I tackle first?"
-        ),
-
-        "negative_query": (
-            "Hmm, my knowledge base is more of a highlight reel — Noah's wins and achievements. "
-            "Want to explore what he's built or where he's headed?"
-        ),
-
-        "meta_question": (
-            "Ooh, you want to peek behind the curtain? I love talking about how I'm built! "
-            "What would you like to know — orchestration, retrieval, or something else?"
-        ),
-
-        "emoji_only": "I see emojis! 😄 What's on your mind? Ask me anything about Noah or how I work!",
-
-        "very_long_query": (
-            "That's a meaty question! Let's break it into bite-sized pieces. "
-            "What's the most important part you want me to tackle first?"
-        ),
-
-        "nonsensical_query": (
-            "Hmm, I'm not quite following! Could you rephrase that? "
-            "I'm here to chat about Noah's background, technical projects, or my own architecture."
-        ),
-
-        "hypothetical_query": (
-            "Fun hypothetical! My knowledge base sticks to Noah's actual experience though. "
-            "Want to explore what he's really built or achieved?"
-        ),
-
-        "temporal_confusion": (
-            "My info is from when the knowledge base was last updated. "
-            "What specific aspect are you curious about? I'll share what I know!"
-        ),
-
-        "contradictory_information": (
-            "Hmm, let me make sure I've got this right — could you clarify what you're referring to? "
-            "I'll dig into my knowledge base and share what I find."
-        )
-    }
-
-    response = fallbacks.get(edge_case_type, "I'm here to help! What would you like to know?")
+    response = _FALLBACK_RESPONSES.get(
+        edge_case_type, "Ask me about Noah's work, his projects, or how I'm built."
+    )
 
     # Add meta-teaching offer for technical users if not already included
     if is_technical and edge_case_type != "off_topic" and edge_case_type != "meta_question":

@@ -8,6 +8,7 @@ actual code from the detection module.
 import logging
 from typing import Dict, Any
 
+from assistant.core.langchain_compat import message_text
 from assistant.state.conversation_state import ConversationState
 from assistant.flows.node_logic.util_code_snippet_extractor import (
     extract_function_code,
@@ -43,22 +44,33 @@ def generate_meta_teaching_explanation(state: ConversationState) -> str:
     # Build explanation prompt
     prompt = _build_meta_teaching_prompt(edge_case_type, last_edge_case_query, role_mode, state)
 
+    # Same split as generate_edge_case_response: guard only the LLM round trip,
+    # unwrap outside it so a shape bug raises instead of silently falling back.
     try:
         from assistant.core.rag_factory import RagEngineFactory
         factory = RagEngineFactory()
         llm, _ = factory.create_llm()
 
         # Generate explanation
-        explanation = llm.invoke(prompt, temperature=0.6)  # Lower temp for technical accuracy
-
-        # Append code snippet for technical users
-        if is_technical and code_snippet:
-            explanation += f"\n\n**Here's the actual code from my detection module:**\n\n{code_snippet}"
-
-        return explanation.strip()
+        try:
+            raw = llm.invoke(prompt, temperature=0.6)  # Lower temp for technical accuracy
+        except TypeError:
+            # Some LLM interfaces don't accept temperature in invoke()
+            raw = llm.invoke(prompt)
     except Exception as e:
-        logger.warning(f"Failed to generate meta-teaching explanation: {e}")
+        logger.warning(f"Meta-teaching LLM call failed, using template: {e}", exc_info=True)
         return _get_fallback_explanation(edge_case_type, last_edge_case_query, code_snippet, is_technical)
+
+    explanation = message_text(raw)
+    if not explanation:
+        logger.warning("Meta-teaching LLM returned an empty response, using template")
+        return _get_fallback_explanation(edge_case_type, last_edge_case_query, code_snippet, is_technical)
+
+    # Append code snippet for technical users
+    if is_technical and code_snippet:
+        explanation += f"\n\n**Here's the actual code from my detection module:**\n\n{code_snippet}"
+
+    return explanation.strip()
 
 
 def _build_meta_teaching_prompt(
