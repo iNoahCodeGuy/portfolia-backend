@@ -87,7 +87,14 @@ class RagEngine:
             try:
                 supabase_settings.validate_supabase()
                 from assistant.retrieval.pgvector_retriever import get_retriever
-                self.pgvector_retriever = get_retriever(similarity_threshold=0.3)  # Very low threshold for better recall
+                from assistant.retrieval.retrieval_constants import (
+                    RETRIEVAL_SIMILARITY_THRESHOLD,
+                )
+                # One permissive recall-oriented pass; the stricter quality
+                # check is validate_grounding's gate, not a second retrieval.
+                self.pgvector_retriever = get_retriever(
+                    similarity_threshold=RETRIEVAL_SIMILARITY_THRESHOLD
+                )
                 logger.info("pgvector retriever initialized successfully")
             except Exception as e:
                 logger.error(f"pgvector initialization failed: {e}")
@@ -283,8 +290,9 @@ class RagEngine:
         "assess_clarification_need(), compose_query() builds retrieval-ready prompt.\n\n"
         "Stage 4 — RETRIEVAL & GROUNDING (stage4_retrieval_nodes.py):\n"
         "retrieve_chunks() calls Supabase RPC match_kb_chunks for pgvector cosine similarity. "
-        "OpenAI text-embedding-3-small (1536 dims). Thresholds: 0.5 strict, 0.3 fallback. "
-        "validate_grounding() checks scores. handle_grounding_gap() detects self-knowledge "
+        "OpenAI text-embedding-3-small (1536 dims). One recall-oriented pass at a "
+        "{retrieval_threshold} similarity floor; validate_grounding() then applies a "
+        "{grounding_threshold} grounding gate before generation. handle_grounding_gap() detects self-knowledge "
         "queries and injects synthetic chunks so I can answer about my own architecture.\n\n"
         "Stage 5 — GENERATION (stage5_generation_nodes.py):\n"
         "generate_draft() uses Claude Sonnet 4.5 (claude-sonnet-4-5-20250929). Chain-of-thought "
@@ -336,8 +344,14 @@ class RagEngine:
         if not matches and self._is_self_knowledge_query(query):
             logger.info(f"Self-knowledge fallback: 0 chunks for '{query[:60]}', injecting architecture context")
             from assistant.flows.conversation_flow import PIPELINE_NODE_NAMES
+            from assistant.retrieval.retrieval_constants import (
+                GROUNDING_GATE_THRESHOLD,
+                RETRIEVAL_SIMILARITY_THRESHOLD,
+            )
             matches = [self._SELF_KNOWLEDGE_CONTEXT.format(
-                node_count=len(PIPELINE_NODE_NAMES))]
+                node_count=len(PIPELINE_NODE_NAMES),
+                retrieval_threshold=f"{RETRIEVAL_SIMILARITY_THRESHOLD:.2f}",
+                grounding_threshold=f"{GROUNDING_GATE_THRESHOLD:.2f}")]
 
         # Generate response with context and chat history
         response = self.response_generator.generate_basic_response(

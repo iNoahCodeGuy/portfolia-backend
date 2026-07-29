@@ -338,23 +338,46 @@ _BANNED_PHRASES: List[Tuple[re.Pattern, str]] = [
     (re.compile(r"I appreciate (?:the|that|your) (?:energy|enthusiasm|curiosity|interest)[.!,]?", re.IGNORECASE), ""),
 ]
 
-# Inline option lists: "whether that's X, Y, or Z" pattern
+# Inline option lists: "whether that's X, Y, or Z" pattern.
+# These run on EVERY answer via format_answer, so a false positive doesn't
+# just miss a menu — it amputates a legitimate sentence mid-clause. Four
+# hard-won constraints (see test_voice_rules.py for the specimens):
+# 1. Each pattern requires an explicit menu cue. Looser variants used to
+#    truncate ordinary prose: a whether-optional "that's X, Y, or Z" form
+#    ate "..., that's fine, but I can't tell you much...", and a bare
+#    "from X to Y to Z" form reduced "The pipeline went from classification
+#    to retrieval to generation." to "The pipeline went".
+# 2. The "whether" cue requires a preceding comma: appositive offer-menus
+#    follow one ("...a range of topics, whether that's A, B, or C."), while
+#    analytic conditionals don't ("The question is whether it's A, B, or C."
+#    / "That depends on whether it's...") — those are honest prose.
+# 3. Inner matchers are sentence-bounded ([^.?!\n]) so a cue in one
+#    sentence can never chain to list punctuation in a later sentence and
+#    delete both.
+# 4. Matches containing a clause conjunction or a digit are refused below —
+#    real sentences and numeric ranges ("ranging from 48% to 58%") wear a
+#    menu's shape.
 _INLINE_MENU_PATTERNS: List[re.Pattern] = [
     re.compile(
-        r',?\s*whether\s+(?:that\'s|it\'s|you\'re\s+(?:interested\s+in|looking\s+at|curious\s+about))\s+'
-        r'.+?,\s+.+?,?\s+or\s+.+?[.?!]',
+        r',\s*whether\s+(?:that\'s|it\'s|you\'re\s+(?:interested\s+in|looking\s+at|curious\s+about))\s+'
+        r'[^.?!\n]+?,\s+[^.?!\n]+?,?\s+or\s+[^.?!\n]+?[.?!]',
         re.IGNORECASE,
     ),
+    # "ranging/everything from X to Y to Z" option spread
     re.compile(
-        r',?\s*(?:whether\s+)?(?:that\'s|it\'s)\s+.+?,\s+.+?,?\s+or\s+.+?[.?!]',
-        re.IGNORECASE,
-    ),
-    # "from X to Y to Z" option spread
-    re.compile(
-        r',?\s*(?:from|ranging\s+from)\s+.+?\s+to\s+.+?\s+to\s+.+?[.?!]',
+        r',?\s*(?:ranging\s+from|everything\s+from|anything\s+from)\s+'
+        r'[^.?!\n]+?\s+to\s+[^.?!\n]+?\s+to\s+[^.?!\n]+?[.?!]',
         re.IGNORECASE,
     ),
 ]
+
+# A match containing a clause conjunction is a real sentence wearing a
+# menu's shape, not a menu; a match containing a digit is a numeric range
+# ("ranging from 48% to 58%", "from 0.3 to 0.5"). Refuse to strip either.
+_MENU_MATCH_DISQUALIFIERS = re.compile(
+    r'\b(?:but|because|although|though|however|since|while|unless)\b|\d',
+    re.IGNORECASE,
+)
 
 # "What kind of X interests you?" — generic interest-polling questions
 _INTEREST_POLL_PATTERNS: List[re.Pattern] = [
@@ -430,9 +453,13 @@ def _enforce_voice_rules(text: str) -> str:
         logger.info("Voice enforcer: capped exclamation points from %d to 1", excl_count)
 
     # ── 4. Strip inline menu patterns ──
+    # finditer, not search: a disqualified match (real sentence in a menu's
+    # shape) must not shadow a genuine menu later in the same text.
+    stripped_menu = False
     for pattern in _INLINE_MENU_PATTERNS:
-        match = pattern.search(result)
-        if match:
+        for match in pattern.finditer(result):
+            if _MENU_MATCH_DISQUALIFIERS.search(match.group(0)):
+                continue
             # Remove the inline menu, clean up surrounding text
             before = result[:match.start()].rstrip()
             after = result[match.end():].lstrip()
@@ -443,11 +470,15 @@ def _enforce_voice_rules(text: str) -> str:
                 else:
                     result = before + ' ' + after
             elif before:
-                result = before
+                # Close the sentence the strip cut short
+                result = before if before[-1] in '.!?:' else before + '.'
             else:
                 result = after
             logger.info("Voice enforcer: stripped inline menu pattern")
-            break  # one pass is enough
+            stripped_menu = True
+            break  # one strip is enough
+        if stripped_menu:
+            break
 
     # ── 5. Strip generic interest-polling questions ──
     for pattern in _INTEREST_POLL_PATTERNS:

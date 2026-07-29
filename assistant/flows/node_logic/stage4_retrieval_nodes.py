@@ -29,6 +29,10 @@ from assistant.state.conversation_state import ConversationState
 from assistant.core.rag_engine import RagEngine
 from assistant.observability.langsmith_tracer import create_custom_span
 from assistant.flows.node_logic.util_conversational_edge_case_handler import generate_edge_case_response
+from assistant.retrieval.retrieval_constants import (
+    GROUNDING_GATE_THRESHOLD,
+    RETRIEVAL_SIMILARITY_THRESHOLD,
+)
 from assistant.utils.personality_injection import should_include_personality
 
 logger = logging.getLogger(__name__)
@@ -536,7 +540,9 @@ def re_rank_and_dedup(state: ConversationState) -> ConversationState:
     return state
 
 
-def validate_grounding(state: ConversationState, threshold: float = 0.35) -> ConversationState:
+def validate_grounding(
+    state: ConversationState, threshold: float = GROUNDING_GATE_THRESHOLD
+) -> ConversationState:
     """Ensure retrieval produced sufficiently similar chunks before generation.
 
     This is a quality gate that prevents hallucinations by detecting low-confidence
@@ -673,6 +679,8 @@ def _build_self_knowledge_chunk() -> dict:
     from assistant.flows.conversation_flow import PIPELINE_NODE_NAMES
 
     node_count = len(PIPELINE_NODE_NAMES)
+    retrieval_floor = f"{RETRIEVAL_SIMILARITY_THRESHOLD:.2f}"
+    grounding_gate = f"{GROUNDING_GATE_THRESHOLD:.2f}"
     return {
         "content": (
             "I am Portfolia — Noah's AI portfolio assistant.\n\n"
@@ -693,8 +701,9 @@ def _build_self_knowledge_chunk() -> dict:
             "assess_clarification_need(), compose_query() builds retrieval-ready prompt.\n\n"
             "Stage 4 — RETRIEVAL & GROUNDING (stage4_retrieval_nodes.py):\n"
             "retrieve_chunks() calls Supabase RPC match_kb_chunks for pgvector cosine similarity. "
-            "OpenAI text-embedding-3-small (1536 dims). Thresholds: 0.5 strict, 0.3 fallback. "
-            "validate_grounding() checks scores. handle_grounding_gap() detects self-knowledge "
+            f"OpenAI text-embedding-3-small (1536 dims). One recall-oriented pass at a {retrieval_floor} "
+            f"similarity floor; validate_grounding() then applies a {grounding_gate} grounding gate "
+            "before generation. handle_grounding_gap() detects self-knowledge "
             "queries and injects synthetic chunks so I can answer about my own architecture.\n\n"
             "Stage 5 — GENERATION (stage5_generation_nodes.py):\n"
             "generate_draft() uses Claude Sonnet 4.5 (claude-sonnet-4-5-20250929). Chain-of-thought "
@@ -765,8 +774,8 @@ def _build_self_knowledge_chunk() -> dict:
             "search (keyword + vector for exact term matches), smarter memory that weights topics "
             "by engagement signals instead of recency.\n\n"
             "FAILURE MODES I CAN EXPLAIN:\n"
-            "- Retrieval returns nothing: dual thresholds (0.50 strict, 0.30 fallback), then "
-            "grounding validation, then graceful fallback or self-knowledge injection.\n"
+            f"- Retrieval returns nothing: a permissive {retrieval_floor} retrieval floor, then a "
+            f"{grounding_gate} grounding gate, then graceful fallback or self-knowledge injection.\n"
             "- LLM hallucinates: hallucination_check() compares output against retrieved chunks. "
             "System would rather say less than say something wrong.\n"
             "- External service down: no fallback model (intentional — voice consistency matters "
@@ -865,8 +874,14 @@ def handle_grounding_gap(state: ConversationState) -> ConversationState:
                     break
     _sk_query_from_state = state.get("query", "") or state.get("original_query", "") or ""
 
-    # Combine both sources for keyword matching
-    _sk_query_lower = f"{_sk_query_from_history} {_sk_query_from_state}".lower()
+    # Match keywords against the CURRENT query only. At stage4 time the last
+    # chat_history user message is the PREVIOUS turn (the pipeline appends the
+    # current query in update_memory), so combining both let last turn's
+    # "how does your retrieval work?" hijack this turn's unrelated question
+    # into self-knowledge injection. History is only a fallback for when the
+    # state's query fields are empty; continuations are covered by the state
+    # side, which carries the expanded query ("yes" → "Go deeper on: …").
+    _sk_query_lower = (_sk_query_from_state or _sk_query_from_history).lower()
     # NOTE: The is_self_referential flag (set in stage1) is the primary path for
     # "tell me about you", "how do you work", etc. This keyword fallback only
     # catches queries the flag misses. Keywords must be SPECIFIC to Portfolia's
@@ -918,6 +933,28 @@ def handle_grounding_gap(state: ConversationState) -> ConversationState:
         state["edge_case_detected"] = False  # Clear edge case — self-knowledge takes priority
         state["clarification_needed"] = False
         return state
+
+    # Some edge cases describe the QUERY's shape, not the system's ability to
+    # answer it. When retrieval grounds an answer anyway, the grounded answer
+    # wins: weakness questions get the honest KB answer (persona spec;
+    # career_kb.csv carries the entry, retrievable once re-embedded), and
+    # "what's Noah working on now?" gets the KB answer instead of a staleness
+    # deflection. Deliberately NOT extended to hypothetical_query — a grounded
+    # match for "what if Noah worked at Google" is coincidental retrieval, and
+    # deflecting hypotheticals is correct regardless of similarity score.
+    _grounded_answer_wins = ("negative_query", "temporal_confusion")
+    if (
+        state.get("edge_case_type") in _grounded_answer_wins
+        and state.get("grounding_status") == "ok"
+    ):
+        logger.info(
+            f"{state.get('edge_case_type')} is grounded — clearing edge case "
+            "so the KB answer ships"
+        )
+        state["edge_case_detected"] = False
+        session_memory = state.get("session_memory", {})
+        if session_memory.get("last_edge_case") in _grounded_answer_wins:
+            session_memory["last_edge_case"] = None
 
     if state.get("grounding_status") == "ok" and not state.get("edge_case_detected"):
         return state

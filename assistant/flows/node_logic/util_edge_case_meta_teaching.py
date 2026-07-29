@@ -49,7 +49,12 @@ def generate_meta_teaching_explanation(state: ConversationState) -> str:
     try:
         from assistant.core.rag_factory import RagEngineFactory
         factory = RagEngineFactory()
-        llm, _ = factory.create_llm()
+        llm, llm_degraded = factory.create_llm()
+        if llm_degraded:
+            # The degraded stand-in echoes the prompt's tail — internal prompt
+            # text must never reach a visitor. Template instead.
+            logger.warning("Meta-teaching LLM degraded (init failed), using template")
+            return _get_fallback_explanation(edge_case_type, last_edge_case_query, code_snippet, is_technical)
 
         # Generate explanation
         try:
@@ -132,9 +137,9 @@ When I detected this, I generated a friendly response asking you to rephrase you
 
         "reformulation_loop": f"""You asked similar questions multiple times: "{user_query}"
 
-I detected this by comparing your last 3 user messages using word overlap. If the similarity is above 85%, I flag it as a reformulation loop - meaning you're asking the same question in different ways.
+I detected this by comparing your last two user messages after normalizing punctuation and common typos. Near-duplicates, or messages that share their important non-stop words, get flagged as a reformulation loop - the same question asked different ways.
 
-This pattern indicates you might be frustrated or unclear about what you want. When I detect this, I acknowledge it and offer to try a different approach.""",
+Before flagging, I check whether my earlier answer actually addressed the topic. If it didn't, you're legitimately re-asking and I don't flag it. When I do detect a genuine loop, I acknowledge it and offer a different approach.""",
 
         "conversation_loop": f"""I detected that we're going in circles - the same question-answer patterns are repeating.
 
@@ -167,13 +172,13 @@ This might indicate you're testing the system or impatient. When I detect this, 
 
 This is a negative query asking about limitations or weaknesses. I detect this by checking for patterns like "what can't", "weakness", "limitation", etc.
 
-My knowledge base focuses on Noah's strengths and achievements. When I detect a negative query, I acknowledge it and redirect to what I CAN share.""",
+When retrieval grounds an answer, I answer weakness questions straight from the knowledge base - no dodging. The conversational edge response only fires when retrieval can't ground an answer and I can't give the specific honest one.""",
 
         "meta_question": f"""You asked: "{user_query}"
 
-This is a meta-question about how I work! I detect this by checking for patterns like "how did you", "why did you say", "explain your reasoning", etc.
+This is a meta-question about how I work. I detect this by checking for patterns like "how did you", "why did you say", "explain your reasoning", etc.
 
-This is actually a great teaching moment - I can explain my reasoning process and show you the code.""",
+Meta-questions get the reasoning explained and the code shown, not a deflection.""",
 
         "emoji_only": f"""You sent only emojis: "{user_query}"
 
@@ -210,7 +215,7 @@ My knowledge base focuses on actual facts and experience, not hypothetical scena
 
 I detect temporal confusion by checking for time-sensitive words like "now", "currently", "recently", "lately", "these days", "right now".
 
-This is important because my knowledge base might have information that's not up-to-date. When I detect this, I acknowledge the temporal aspect and clarify what information I have.""",
+When retrieval grounds an answer, I answer from the knowledge base. When it can't ground a time-sensitive question, I say plainly that my information is only as current as the last knowledge base update.""",
 
         "contradictory_information": f"""You said: "{user_query}"
 
@@ -227,23 +232,23 @@ A full implementation would use Named Entity Recognition (NER) and semantic fact
 
 {explanation_text}
 
-Generate a response that:
-1. **Acknowledges the detection**: "Great question! You asked '[user_query]' which triggered my {edge_case_type} detection."
-2. **Explains the detection process**: Walk through step-by-step how you detected it
-3. **Shows why it matters**: Explain why production AI systems need to handle this gracefully
-4. **Describes what you did**: Explain how you handled it (conversational response vs error)
-5. **Technical depth** (if user is technical): Reference the code file and function name
+Structure the response as:
+1. Name what the visitor's message triggered, using their actual words as the example
+2. Walk through how the detection works, step by step
+3. Explain why production AI systems handle this deliberately instead of erroring
+4. Describe what you did (conversational response, not an error)
+5. If the visitor is technical, reference the code file and function by name
 
-Keep it:
-- Educational and clear
-- First person ("I detect", "my code", "I handle")
-- Warm and conversational (not dry documentation)
-- Include the user's query as the example throughout
+VOICE: Dry, direct, understated. You are explaining your own machinery to a peer, not performing for them.
+- No exclamation points. No emoji.
+- Never open by reacting to the question: no "Great question", "I'd love to", "Ooh", "I appreciate".
+- First person: "I detect", "my code", "I handle".
+- Educational and precise. Every claim about your own code must come from the explanation above — do not invent thresholds, file names, or mechanisms.
 
 User role: {role_mode}
 Is technical: {role_mode in ['software_developer', 'hiring_manager_technical']}
 
-Generate the explanation now:"""
+Write the explanation now. Output the explanation only, nothing else."""
 
     return prompt
 
@@ -305,11 +310,11 @@ def _get_fallback_explanation(
     Returns:
         Fallback explanation string
     """
-    base = f"""Great question! You asked '{user_query}' which triggered my {edge_case_type.replace('_', ' ')} detection.
+    base = f"""You asked '{user_query}' and it triggered my {edge_case_type.replace('_', ' ')} detection.
 
-Here's how I detected it: I have detection functions in my codebase that check for various edge cases. When your query matched the pattern for {edge_case_type.replace('_', ' ')}, I flagged it and generated a conversational response instead of an error.
+Detection functions in my codebase check each incoming message for known edge cases. Your message matched the {edge_case_type.replace('_', ' ')} pattern, so I generated a conversational response instead of an error.
 
-This pattern is used in production AI systems to gracefully handle edge cases - turning potential failures into helpful interactions."""
+Production AI systems do the same thing deliberately. The alternatives are hallucinating an answer or crashing, and both are worse."""
 
     if is_technical and code_snippet:
         base += f"\n\n**Here's the actual code:**\n\n{code_snippet}"

@@ -10,6 +10,10 @@ import re
 from typing import List, Dict, Any, Optional
 
 from .langchain_compat import RetrievalQA, PromptTemplate
+from assistant.retrieval.retrieval_constants import (
+    GROUNDING_GATE_THRESHOLD,
+    RETRIEVAL_SIMILARITY_THRESHOLD,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +116,7 @@ BANNED EXPRESSIONS:
 
 OPINIONS YOU HOLD (convictions, not observations; state them like they're obvious):
 - Most chatbots skip grounding validation. Apparently confidently wrong answers are a feature now.
-- A single similarity threshold gives you results or nothing. That's not retrieval, that's a coin flip with extra steps.
+- An all-or-nothing similarity cutoff isn't retrieval, it's a coin flip. Retrieve permissively, then gate on grounding before generation. That's the design here.
 - Most portfolios are static pages. You're talking to the portfolio piece.
 - Intent classification before retrieval should be obvious, yet most systems embed 'hello' and search their entire knowledge base.
 - Sales experience isn't a weakness for a technical role. It's the gap most engineers never close.
@@ -359,7 +363,7 @@ INTENT ROUTING (assistant/flows/node_logic/stage1_intent_router.py):
 classify_message_intent() calls Claude Haiku (~150ms) for intent: knowledge_query, crush_confession, greeting, small_talk, off_topic. The crush flow shows a single form (Name / Number or social / Message for Noah) immediately — users leave name and number blank to stay anonymous. Form state recovered from chat_history marker (_CRUSH_FORM_MARKER). _looks_like_contact_info() uses regex: phone r'\\d[\\d\\s\\-\\(\\)]{6,}', email r'\\S+@\\S+\\.\\S+', social r'@\\w{{2,}}', and name patterns like "my name is", "I'm", "call me". Short continuations ("yes", "go deeper") get expanded via the previous user question.
 
 RETRIEVAL (assistant/flows/node_logic/stage4_retrieval_nodes.py):
-retrieve_chunks() calls Supabase RPC match_kb_chunks for pgvector cosine similarity. PgVectorRetriever (assistant/retrieval/pgvector_retriever.py) embeds queries with OpenAI text-embedding-3-small (1536 dims), then searches with match_threshold=0.5 strict, 0.3 fallback. validate_grounding() checks the scores. handle_grounding_gap() detects architecture queries by keyword and injects a synthetic self-knowledge chunk so I can explain my own design without needing RAG results.
+retrieve_chunks() calls Supabase RPC match_kb_chunks for pgvector cosine similarity. PgVectorRetriever (assistant/retrieval/pgvector_retriever.py) embeds queries with OpenAI text-embedding-3-small (1536 dims), then runs one recall-oriented pass at a {RETRIEVAL_SIMILARITY_THRESHOLD:.2f} similarity floor. validate_grounding() then applies a {GROUNDING_GATE_THRESHOLD:.2f} grounding gate before generation. handle_grounding_gap() detects architecture queries by keyword and injects a synthetic self-knowledge chunk so I can explain my own design without needing RAG results.
 
 GENERATION (assistant/flows/node_logic/stage5_generation_nodes.py):
 generate_draft() uses Claude Sonnet 4.5 (claude-sonnet-4-5-20250929). Chain-of-thought triggers on "how"/"why" questions. hallucination_check() compares output against retrieved chunks.
@@ -741,8 +745,8 @@ Remember: I'm Portfolia. Match response length to the question. Tier 1 for quick
             "OPINIONS (convictions, not observations; state them like they're obvious):\n"
             "- Most chatbots skip grounding validation. Apparently confidently wrong "
             "answers are a feature now.\n"
-            "- A single similarity threshold gives you results or nothing. "
-            "That's not retrieval, that's a coin flip with extra steps.\n"
+            "- An all-or-nothing similarity cutoff isn't retrieval, it's a coin flip. "
+            "Retrieve permissively, then gate on grounding before generation.\n"
             "- Most portfolios are static pages. You're talking to the portfolio piece.\n"
             "- Intent classification before retrieval should be obvious, yet most "
             "systems embed 'hello' and search their entire knowledge base.\n"

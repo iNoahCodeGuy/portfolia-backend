@@ -29,7 +29,7 @@ Stage 3 — query preparation
 13. compose_query → retrieval-ready prompt
 
 Stage 4 — retrieval
-14. retrieve_chunks → pgvector search (0.50 strict / 0.30 fallback) + MMR
+14. retrieve_chunks → pgvector search (permissive 0.30 floor) + MMR
 15. validate_grounding → similarity threshold gate before generation
 16. handle_grounding_gap → self-knowledge injection or graceful degradation
 

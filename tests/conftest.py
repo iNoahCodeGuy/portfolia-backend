@@ -13,9 +13,20 @@ from unittest.mock import Mock, patch
 from typing import Dict, Any, List
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Shared network-boundary test double: Supabase (seedable tables).
-# Added by ticket 01 (self-report); ticket 04 consolidates the remaining
-# doubles here and removes the dead fixtures below.
+# Shared test doubles (ADR-0003: doubles live here, in one place).
+# Network-edge doubles — the pipeline inside the boundary runs real:
+#   - SeededSupabaseDouble: the database (ticket 01, self-report)
+#   - FakeAnthropic: the raw Anthropic client (stage1 intent classification)
+#   - chat_anthropic_double: langchain's ChatAnthropic (generation), patched
+#     over rag_factory so the real factory code still runs
+# Engine-level double — honestly NOT at the network edge:
+#   - DummyRagEngine / DummyResponseGenerator replace the whole retrieval +
+#     generation engine, so RagEngine/ResponseGenerator internals do not run
+#     in tests that use them. Pre-existing pragmatism, kept deliberately:
+#     pushing this seam down to the OpenAI/Supabase clients is ticket-04
+#     territory, not something to imply is already true.
+# Ticket 04 consolidates any remaining doubles here and removes the dead
+# fixtures below.
 # ─────────────────────────────────────────────────────────────────────────────
 
 class _SeededQuery:
@@ -71,6 +82,136 @@ def supabase_double():
         return SeededSupabaseDouble(tables, fail)
 
     return _make
+
+
+class FakeAnthropic:
+    """Stands in for anthropic.Anthropic inside stage1_intent_router.
+
+    Set the class attribute `canned_response` before a pipeline run to
+    control the intent classification (format: "intent|visitor_signal").
+    """
+
+    canned_response = "knowledge_query|neutral"
+
+    def __init__(self, api_key: str = None):
+        self.messages = self
+
+    def create(self, **kwargs):
+        from types import SimpleNamespace
+        return SimpleNamespace(
+            content=[SimpleNamespace(text=self.canned_response)]
+        )
+
+
+class DummyResponseGenerator:
+    """Matches the interface generate_draft/format_answer actually use."""
+
+    def __init__(self, response: str):
+        self._response = response
+        self.calls: List[Dict[str, Any]] = []
+
+    def generate_contextual_response(
+        self,
+        query: str,
+        context: List[Dict[str, Any]],
+        role: str = None,
+        chat_history: List[Dict[str, str]] = None,
+        extra_instructions: str = None,
+        model_name: str = None,
+    ) -> str:
+        self.calls.append({"query": query, "n_chunks": len(context or [])})
+        return f"{self._response} (answering: {query[:60]})"
+
+    def _enforce_first_person(self, text: str) -> str:
+        return text
+
+
+class _DummyEngineLLM:
+    """chain_of_thought reads rag_engine.llm directly — give it something real
+    enough that CoT-triggering queries don't AttributeError into a silent
+    fallback that bypasses the test's canned response."""
+
+    def __init__(self, text: str):
+        self._text = text
+
+    def invoke(self, prompt, **kwargs):
+        from langchain_core.messages import AIMessage
+        return AIMessage(content=self._text)
+
+
+class DummyRagEngine:
+    """Minimal engine satisfying every rag_engine.* call in the pipeline."""
+
+    def __init__(self, chunks: List[Dict[str, Any]], response_text: str):
+        self._chunks = chunks
+        self.response_generator = DummyResponseGenerator(response_text)
+        self.pgvector_retriever = None  # forces the plain retrieve() path
+        self.llm = _DummyEngineLLM(response_text)
+        self.retrieve_calls: List[str] = []
+
+    def retrieve(self, query: str, top_k: int = 4) -> Dict[str, Any]:
+        self.retrieve_calls.append(query)
+        return {
+            "chunks": self._chunks,
+            "matches": [c["content"] for c in self._chunks],
+            "scores": [c.get("similarity", 0.0) for c in self._chunks],
+            "skills": [],
+            "raw": [],
+        }
+
+    def retrieve_with_code(self, query: str, role: str = None) -> List[Dict[str, Any]]:
+        return []
+
+
+@pytest.fixture
+def chat_anthropic_double(monkeypatch):
+    """Factory: install a ChatAnthropic double at the rag_factory seam.
+
+    Patches the class the REAL RagEngineFactory constructs, so factory code
+    runs unmodified (the settings-default bug of 2026 lived in the factory —
+    doubling the factory itself would have hidden it). Returns the list of
+    prompts the double received, so tests can assert the LLM path actually
+    ran.
+
+        prompts = chat_anthropic_double(text="canned answer")
+        prompts = chat_anthropic_double(error=RuntimeError("api down"))
+    """
+
+    def _install(
+        text: str = "generated response",
+        error: Exception | None = None,
+        init_error: Exception | None = None,
+    ):
+        prompts: List[Any] = []
+
+        class _FakeChatAnthropic:
+            def __init__(self, **kwargs):
+                # Model the real client's validation: a missing/empty API key
+                # fails construction. This is what made the settings-default
+                # bug of 2026 (RagEngineFactory() → anthropic_api_key=None →
+                # silent degraded mode) reproducible; without it the double
+                # would hide exactly the failure this seam exists to catch.
+                if not kwargs.get("anthropic_api_key"):
+                    raise ValueError(
+                        "anthropic_api_key missing (double models real validation)"
+                    )
+                if init_error is not None:
+                    raise init_error
+                self._init_kwargs = kwargs
+
+            def invoke(self, prompt, **kwargs):
+                prompts.append(prompt)
+                if error is not None:
+                    raise error
+                from langchain_core.messages import AIMessage
+                return AIMessage(content=text)
+
+        monkeypatch.setattr(
+            "assistant.core.rag_factory.ChatAnthropic", _FakeChatAnthropic
+        )
+        return prompts
+
+    return _install
 
 
 @pytest.fixture

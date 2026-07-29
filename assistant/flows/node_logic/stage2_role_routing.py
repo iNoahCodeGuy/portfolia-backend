@@ -13,6 +13,10 @@ from typing import Any, Dict
 
 from assistant.state.conversation_state import ConversationState
 from assistant.observability.langsmith_tracer import create_custom_span
+from assistant.retrieval.retrieval_constants import (
+    GROUNDING_GATE_THRESHOLD,
+    RETRIEVAL_SIMILARITY_THRESHOLD,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -50,12 +54,12 @@ def _get_welcome_message(role_mode: str) -> str:
 
             Pick one and I'll walk you through the architecture decisions."""),
 
-        "enterprise_ai": dedent("""\
+        "enterprise_ai": dedent(f"""\
             Every pattern behind this conversation maps directly to enterprise AI systems in production. This is a 22-node agentic pipeline running seven processing stages — here is how each one translates.
 
             **Intent classification and agent routing.** Claude Haiku classifies every inbound message in ~150ms before anything else runs. Greetings, crush confessions, and small talk short-circuit the pipeline entirely — they never hit retrieval or generation. At enterprise scale, this is how customer support agents and voice agents avoid embedding every "hello" into a vector database. The classifier would be a fine-tuned or distilled model for sub-50ms latency at millions of requests, but the architecture decision — classify first, route second — stays identical.
 
-            **RAG with retrieval quality gates.** The vector layer started on FAISS for local prototyping — fast in-memory approximate nearest neighbor search, no external dependency. It migrated to Supabase pgvector for production: managed Postgres with vector search, relational data, and RPC functions in a single service. OpenAI text-embedding-3-small at 1536 dimensions, cosine similarity, dual thresholds (0.50 strict / 0.30 fallback). Grounding validation checks whether retrieved chunks actually support answering the query — not just whether chunks were returned. In enterprise, this is how you prevent a financial services agent from citing an outdated policy or a healthcare agent from fabricating a drug interaction.
+            **RAG with retrieval quality gates.** The vector layer started on FAISS for local prototyping — fast in-memory approximate nearest neighbor search, no external dependency. It migrated to Supabase pgvector for production: managed Postgres with vector search, relational data, and RPC functions in a single service. OpenAI text-embedding-3-small at 1536 dimensions, cosine similarity — one recall-oriented pass at a {RETRIEVAL_SIMILARITY_THRESHOLD:.2f} similarity floor, with a {GROUNDING_GATE_THRESHOLD:.2f} grounding gate before generation. Grounding validation checks whether retrieved chunks actually support answering the query — not just whether chunks were returned. In enterprise, this is how you prevent a financial services agent from citing an outdated policy or a healthcare agent from fabricating a drug interaction.
 
             **Continuous model evaluation.** Hallucination checking compares every generated response against retrieved source material. Verbatim copy detection ensures conversational value over regurgitation. LangSmith traces every LLM call with full prompt, response, latency, and cost. These three layers — grounding, faithfulness, originality — run on every single response. Not as a batch evaluation after deployment.
 

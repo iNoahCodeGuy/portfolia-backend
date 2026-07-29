@@ -32,7 +32,7 @@ flowchart TD
     C --> D[Stage 1.5: intent router\nClaude Haiku, ~150ms]
     D -->|crush / capture / small talk| E[Special flows\nstate machines, no retrieval]
     D -->|knowledge question| F[Stage 2-3: understanding\nphase, entities, clarification, query composition]
-    F --> G[Stage 4: retrieval\npgvector match_kb_chunks\n0.50 strict → 0.30 fallback + MMR]
+    F --> G[Stage 4: retrieval\npgvector match_kb_chunks\n0.30 floor + MMR → 0.35 grounding gate]
     G -->|grounding gap| H[Self-knowledge injection\nor graceful degradation]
     G --> I[Stage 5: generation\nClaude Sonnet 4.5]
     I --> J[Quality gates\ngrounding · hallucination check · verbatim detection]

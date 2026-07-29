@@ -16,6 +16,10 @@ from typing import Iterable, List, Tuple
 
 from assistant.config.supabase_config import supabase_settings
 from assistant.observability.self_report import Fact, SelfReport
+from assistant.retrieval.retrieval_constants import (
+    GROUNDING_GATE_THRESHOLD,
+    RETRIEVAL_SIMILARITY_THRESHOLD,
+)
 
 #: What a block says when the snapshot cannot back a number.
 _NO_DATA = "not enough data yet"
@@ -571,7 +575,7 @@ def rag_pipeline_explanation(report: SelfReport) -> str:
 First, I convert your question into a 1536-dimensional vector using OpenAI's embedding model. This captures the semantic meaning of your query — so "What's your backend?" and "How's your system designed?" map to similar vectors even though the words are different.
 
 🔹 Vector Search (pgvector in Supabase)
-Next, I compare your query embedding against {_phrase(report.chunk_count, "{value} knowledge chunks", "the knowledge chunks")} stored in Supabase using cosine similarity, through the `match_kb_chunks` RPC. Lower distance means higher relevance. I return the top matches above a 0.50 similarity threshold, with a 0.30 fallback for broader recall. The index is HNSW.
+Next, I compare your query embedding against {_phrase(report.chunk_count, "{value} knowledge chunks", "the knowledge chunks")} stored in Supabase using cosine similarity, through the `match_kb_chunks` RPC. Lower distance means higher relevance. I run one recall-oriented pass with a {RETRIEVAL_SIMILARITY_THRESHOLD:.2f} similarity floor — deliberately permissive, because the quality control lives one stage later: a {GROUNDING_GATE_THRESHOLD:.2f} grounding gate decides whether generation proceeds at all. The index is HNSW.
 
 🔹 Context Assembly
 I take the matched chunks, concatenate them with proper citations, add conversation history for continuity, and build the LLM prompt. This is where grounding happens — every fact I state comes from a specific chunk ID I can trace back to.
@@ -615,9 +619,11 @@ LIMIT match_count;
 
 **Explanation**:
 - `<=>` is pgvector's cosine distance operator; `1 - distance` gives similarity
-- The primary threshold is 0.50, with a 0.30 fallback pass for broader recall
-  when the strict pass returns too little
-- The index is HNSW — chosen after an IVFFLAT index built on an empty table
+""" + (
+        f"- Production passes a {RETRIEVAL_SIMILARITY_THRESHOLD:.2f} match_threshold — one "
+        f"recall-oriented pass; a separate {GROUNDING_GATE_THRESHOLD:.2f} grounding gate then\n"
+        "  decides whether generation proceeds at all\n"
+    ) + """- The index is HNSW — chosen after an IVFFLAT index built on an empty table
   produced degenerate centroids and near-random retrieval, which is its own
   story
 
@@ -765,7 +771,7 @@ def retrieve(
 
 **Key Design Patterns**:
 1. **Stored procedure**: `match_kb_chunks` keeps the query plan with the schema
-2. **Two thresholds**: a strict 0.50 pass, then a 0.30 fallback for broader recall
+2. **Permissive floor, strict gate**: one retrieval pass at """ + f"{RETRIEVAL_SIMILARITY_THRESHOLD:.2f}" + """; a """ + f"{GROUNDING_GATE_THRESHOLD:.2f}" + """ grounding gate then decides whether generation proceeds
 3. **Return metadata**: doc_id and section travel with each chunk, so answers are traceable
 4. **Fail closed**: an empty embedding returns no chunks rather than matching arbitrarily
 

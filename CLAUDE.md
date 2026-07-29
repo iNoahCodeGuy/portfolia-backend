@@ -31,7 +31,8 @@ https://noahdelacalzada.com (frontend repo: iNoahCodeGuy/portfolia-frontend).
 - Intent classification happens BEFORE RAG retrieval (not every message needs vector search)
 - Special flows (crush confession, greetings, small talk) bypass RAG entirely
 - Supabase RPC function `match_kb_chunks` handles vector similarity search
-- Two similarity thresholds: 0.5 (strict) and 0.3 (fallback/broader)
+- Retrieval: ONE permissive pass (0.30 floor), then a 0.35 grounding gate before
+  generation — single source: assistant/retrieval/retrieval_constants.py
 - Multi-step flows (contact capture, crush confession) are state machines recovered from
   chat-history markers each turn — stateless, serverless-compatible; the pipeline (not
   the LLM) triggers side effects (Supabase writes, Twilio SMS, Resend email)

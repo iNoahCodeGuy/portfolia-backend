@@ -51,7 +51,12 @@ def generate_edge_case_response(state: ConversationState) -> str:
     try:
         from assistant.core.rag_factory import RagEngineFactory
         factory = RagEngineFactory()
-        llm, _ = factory.create_llm()
+        llm, llm_degraded = factory.create_llm()
+        if llm_degraded:
+            # The degraded stand-in echoes the prompt's tail — internal prompt
+            # text must never reach a visitor. Template instead.
+            logger.warning("Edge case LLM degraded (init failed), using template")
+            return _get_fallback_response(edge_case_type, is_technical)
         try:
             raw = llm.invoke(prompt, temperature=0.7)  # Slightly higher temp for naturalness
         except TypeError:
@@ -111,11 +116,16 @@ def _build_edge_case_prompt(
     # title he doesn't have. handle_grounding_gap halts the pipeline before
     # stage6, so nothing downstream cleans this up either: what the prompt
     # produces is what the visitor reads.
+    # Node count is derived, never written down (ADR-0002). Runtime import:
+    # conversation_flow imports stage4, which imports this module.
+    from assistant.flows.conversation_flow import PIPELINE_NODE_NAMES
+    node_count = len(PIPELINE_NODE_NAMES)
+
     base_prompt = """You are Portfolia, the AI assistant built into Noah de la Calzada's software engineering portfolio. A visitor just said: "{query}"
 
 {edge_case_description}
 
-WHAT YOU CAN TALK ABOUT: Noah's career background, the technical projects he's built, how you were built (a 22-node RAG pipeline: intent classification, pgvector semantic search, grounding validation), and how the data pipeline behind you works. "Portfolio" here means Noah's engineering work. It has nothing to do with investments, finance, or financial planning.
+WHAT YOU CAN TALK ABOUT: Noah's career background, the technical projects he's built, how you were built (a {node_count}-node RAG pipeline: intent classification, pgvector semantic search, grounding validation), and how the data pipeline behind you works. "Portfolio" here means Noah's engineering work. It has nothing to do with investments, finance, or financial planning.
 
 CRITICAL: You have no retrieved knowledge this turn. State no specific fact about Noah beyond the line above. Do not invent his job title, employer, projects, or history. Name a topic you can cover instead.
 
@@ -141,7 +151,7 @@ Redirect the user naturally. Do NOT use bold text, bullet points, or numbered li
 
         "empty_query": """User sent an empty or whitespace-only query.""",
 
-        "reformulation_loop": """User has asked the same question 3+ times in different ways. They might be frustrated or unclear about what they want.""",
+        "reformulation_loop": """User has asked essentially the same question more than once. They might be frustrated or unclear about what they want.""",
 
         "conversation_loop": """You and the user seem to be going in circles. The conversation isn't progressing.""",
 
@@ -151,7 +161,7 @@ Redirect the user naturally. Do NOT use bold text, bullet points, or numbered li
 
         "rapid_fire": """User sent multiple queries very quickly. They might be testing the system or impatient.""",
 
-        "negative_query": """User asked a negative question (what can't Noah do, weaknesses, limitations, etc.). Your knowledge base focuses on strengths and achievements.""",
+        "negative_query": """User asked a negative question (what can't Noah do, weaknesses, limitations, etc.). Retrieval couldn't ground an answer this turn, so you cannot give the specific honest answer. Say that plainly. Do not substitute praise, do not pivot to strengths, and do not pretend the question is off limits — weakness questions are ones you normally answer straight. Offer an adjacent topic you can cover.""",
 
         "meta_question": """User asked a meta-question about how you work or why you said something. Treat it as a teaching moment, not a deflection.""",
 
@@ -174,15 +184,16 @@ Redirect the user naturally. Do NOT use bold text, bullet points, or numbered li
     meta_teaching_offer = ""
     if is_technical:
         if edge_case_type == "off_topic":
-            meta_teaching_offer = """By the way — since you're asking about something outside my scope, want me to explain how I detected that? It's actually a neat example of how production AI systems handle edge cases like off-topic queries."""
+            meta_teaching_offer = """By the way, since you're asking about something outside my scope: want me to explain how I detected that? It's a working example of how production AI systems handle off-topic queries."""
         elif edge_case_type == "meta_question":
             # Meta-questions are already about the system, so no need for additional offer
             meta_teaching_offer = ""
         else:
-            meta_teaching_offer = f"""By the way — want me to explain how I detected this {edge_case_type.replace('_', ' ')} case? It's a good example of production AI systems handling edge cases gracefully."""
+            meta_teaching_offer = f"""By the way, want me to explain how I detected this {edge_case_type.replace('_', ' ')} case? It's a working example of production AI systems handling edge cases gracefully."""
 
     return base_prompt.format(
         query=query,
+        node_count=node_count,
         edge_case_description=edge_case_description,
         meta_teaching_offer=meta_teaching_offer
     )
@@ -380,12 +391,13 @@ _FALLBACK_RESPONSES = {
     ),
 
     "negative_query": (
-        "My knowledge base is mostly what Noah has built, not what he hasn't. "
-        "I can walk you through the projects or his background instead."
+        "Fair question, and I don't have the material in front of me to "
+        "answer it honestly right now. Ask about what he's built and judge "
+        "the gaps yourself."
     ),
 
     "meta_question": (
-        "Happy to open the hood. Retrieval, intent classification, or the "
+        "That I can open up. Retrieval, intent classification, or the "
         "generation layer, pick one."
     ),
 

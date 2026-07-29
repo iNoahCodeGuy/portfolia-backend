@@ -794,7 +794,7 @@ pipeline = (
     ask_clarifying_question,
     presentation_controller,
     compose_query,
-    # Stage 4: retrieval (pgvector, 0.50 strict / 0.30 fallback)
+    # Stage 4: retrieval (pgvector, permissive 0.30 floor; 0.35 grounding gate)
     retrieve_chunks,
     validate_grounding,
     handle_grounding_gap,

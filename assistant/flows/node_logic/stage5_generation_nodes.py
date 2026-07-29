@@ -858,12 +858,17 @@ def generate_draft(state: ConversationState, rag_engine: RagEngine) -> Dict[str,
         from assistant.flows.node_logic.util_edge_case_meta_teaching import generate_meta_teaching_explanation
         try:
             explanation = generate_meta_teaching_explanation(state)
-            update["draft_answer"] = explanation
-            update["answer"] = explanation
             logger.info(f"Meta-teaching explanation generated for edge case: {session_memory.get('last_edge_case')}")
-            return update
+            # A fresh dict, NOT the function-scoped `update`: that variable is
+            # first assigned much further down, so referencing it here raised
+            # UnboundLocalError — which the except below swallowed, making this
+            # whole branch dead code until 2026-07-29.
+            return {
+                "draft_answer": explanation,
+                "answer": explanation,
+            }
         except Exception as e:
-            logger.warning(f"Failed to generate meta-teaching explanation: {e}")
+            logger.warning(f"Failed to generate meta-teaching explanation: {e}", exc_info=True)
             # Fall through to normal generation
 
     # ========== Chain-of-Thought for Complex Queries ==========

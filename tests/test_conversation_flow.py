@@ -7,7 +7,6 @@ state.update(result) — these tests exercise that contract through the real
 pipeline loop.
 """
 
-from types import SimpleNamespace
 from typing import Any, Dict, List
 
 import pytest
@@ -17,66 +16,8 @@ from assistant.flows.conversation_flow import run_conversation_flow
 from assistant.flows.node_logic.stage0_session_management import (
     initialize_conversation_state,
 )
-
-
-class DummyResponseGenerator:
-    """Matches the interface generate_draft/format_answer actually use."""
-
-    def __init__(self, response: str):
-        self._response = response
-        self.calls: List[Dict[str, Any]] = []
-
-    def generate_contextual_response(
-        self,
-        query: str,
-        context: List[Dict[str, Any]],
-        role: str = None,
-        chat_history: List[Dict[str, str]] = None,
-        extra_instructions: str = None,
-        model_name: str = None,
-    ) -> str:
-        self.calls.append({"query": query, "n_chunks": len(context or [])})
-        return f"{self._response} (answering: {query[:60]})"
-
-    def _enforce_first_person(self, text: str) -> str:
-        return text
-
-
-class DummyRagEngine:
-    """Minimal engine satisfying every rag_engine.* call in the pipeline."""
-
-    def __init__(self, chunks: List[Dict[str, Any]], response_text: str):
-        self._chunks = chunks
-        self.response_generator = DummyResponseGenerator(response_text)
-        self.pgvector_retriever = None  # forces the plain retrieve() path
-        self.retrieve_calls: List[str] = []
-
-    def retrieve(self, query: str, top_k: int = 4) -> Dict[str, Any]:
-        self.retrieve_calls.append(query)
-        return {
-            "chunks": self._chunks,
-            "matches": [c["content"] for c in self._chunks],
-            "scores": [c.get("similarity", 0.0) for c in self._chunks],
-            "skills": [],
-            "raw": [],
-        }
-
-    def retrieve_with_code(self, query: str, role: str = None) -> List[Dict[str, Any]]:
-        return []
-
-
-class FakeAnthropic:
-    """Stands in for anthropic.Anthropic inside stage1_intent_router."""
-
-    canned_response = "knowledge_query|neutral"
-
-    def __init__(self, api_key: str = None):
-        self.messages = self
-
-    def create(self, **kwargs):
-        return SimpleNamespace(
-            content=[SimpleNamespace(text=self.canned_response)]
-        )
+# Shared network-boundary doubles live in conftest (ADR-0003).
+from tests.conftest import DummyRagEngine, FakeAnthropic
 
 
 @pytest.fixture

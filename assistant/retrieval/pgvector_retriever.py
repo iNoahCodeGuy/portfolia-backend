@@ -33,6 +33,13 @@ from assistant.analytics.supabase_analytics import supabase_analytics, Retrieval
 
 logger = logging.getLogger(__name__)
 
+# Canonical values live in retrieval_constants (import-free); re-exported here
+# because this module is the retrieval authority callers already import.
+from assistant.retrieval.retrieval_constants import (  # noqa: E402
+    GROUNDING_GATE_THRESHOLD,
+    RETRIEVAL_SIMILARITY_THRESHOLD,
+)
+
 
 class PgVectorRetriever:
     """pgvector-based retrieval service using Supabase.
