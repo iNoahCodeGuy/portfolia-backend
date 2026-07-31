@@ -177,6 +177,13 @@ class TestFabricationsAreGone:
         "$25/mo", "$270/mo", "$850/mo",  # invented cost projections
         "October QA runs",
         "1.3 s",
+        # 2026-07-30 KB truth audit: the attrition accuracy pair had no
+        # provenance anywhere. The LR repo's own confusion matrix computes to
+        # 75.51% and the Naive Bayes README publishes the same; the real
+        # majority-class baseline is 65.6%, not 83%.
+        "94.75",
+        "plateau at 83",
+        "plateau around 83",
     ]
 
     # Visitor-facing prose is not only in content_blocks: the self-knowledge
@@ -202,7 +209,9 @@ class TestFabricationsAreGone:
         assert literal not in source, f"fabricated value still present: {literal}"
 
     @pytest.mark.parametrize("literal", ["847", "1,247", "$0.0003",
-                                         "~200 chunks", "0.1 cents", "21-NODE"])
+                                         "~200 chunks", "0.1 cents", "21-NODE",
+                                         "94.75", "plateau at 83",
+                                         "plateau around 83"])
     def test_fabricated_counts_absent_from_all_visitor_facing_sources(self, literal):
         offenders = [p for p, text in self._sources().items() if literal in text]
         assert not offenders, f"'{literal}' still shipped by: {offenders}"

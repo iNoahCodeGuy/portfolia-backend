@@ -33,7 +33,7 @@ _CAPTURE_QUESTIONS = (
 _KNOWLEDGE_HOOKS = (
     "The architecture behind this conversation is the best demo "
     "of his engineering — ask me how I work.",
-    "The attrition model hit 94.75% on imbalanced data. "
+    "The attrition model hit 75.51% on imbalanced data, against a 65.6% majority-class baseline. "
     "The last 12 points are where the real work happened.",
     "Most portfolio sites are static pages. This one answers back.",
     "The retrieval system behind this conversation uses the same math "

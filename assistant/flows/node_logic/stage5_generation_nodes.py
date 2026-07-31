@@ -346,7 +346,7 @@ def _build_engagement_context(state: dict) -> str | None:
             "semantic search, intent classification, grounding validation. "
             "Built from scratch to demonstrate production AI architecture."
             "\n2. ML WORK (show range through paired projects): The attrition "
-            "pair — logistic regression hit 94.75% accuracy on an imbalanced "
+            "pair — logistic regression at 75.51% accuracy on an imbalanced "
             "dataset, Naive Bayes trades accuracy for catching more leavers. "
             "The segmentation pair — decision trees for interpretable rules, "
             "K-means for discovering structure the labels missed. Frame it as: "
@@ -1209,8 +1209,8 @@ def generate_draft(state: ConversationState, rag_engine: RagEngine) -> Dict[str,
 # retrieved chunks — the model is *supposed* to know them without retrieval.
 # Keep in sync with the prompt until a shared constants module exists.
 _PROMPT_GROUNDED_FACTS = """
-94.75% 83% 58% 48% 81% 10% 47% 26% 50%
-22 nodes 1536 dimensions 0.50 0.30 150ms 2021
+75.51% 65.6% 72.07% 58% 48% 47.81% 58.13% 81% 10% 47% 26% 50%
+22 nodes 1536 dimensions 0.30 0.35 2021
 https://github.com/iNoahCodeGuy
 https://www.linkedin.com/in/noah-de-la-calzada-250412358/
 https://github.com/iNoahCodeGuy/portfolia-backend
@@ -1239,7 +1239,7 @@ def _find_unsupported_claims(answer: str, chunks: List[Dict[str, Any]]) -> List[
     findings: List[str] = []
 
     for pct in _PERCENT_RE.findall(answer):
-        # "94.75%" is supported by either "94.75%" or a bare "94.75"
+        # "75.51%" is supported by either "75.51%" or a bare "75.51"
         if pct.lower() not in corpus and pct[:-1] not in corpus:
             findings.append(pct)
 

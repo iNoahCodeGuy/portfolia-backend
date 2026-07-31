@@ -16,7 +16,7 @@ from assistant.flows.node_logic.stage5_generation_nodes import (
 
 
 CHUNKS = [
-    {"content": "The logistic regression model reached 94.75% accuracy.", "section": "ml"},
+    {"content": "The logistic regression model reached 75.51% accuracy.", "section": "ml"},
     {"content": "Repo: https://github.com/iNoahCodeGuy/portfolia-backend", "section": "links"},
 ]
 
@@ -31,7 +31,7 @@ def _state(draft: str, chunks=None) -> Dict[str, Any]:
 
 class TestClaimFinder:
     def test_supported_percentage_passes(self):
-        assert _find_unsupported_claims("Accuracy hit 94.75% on that data.", CHUNKS) == []
+        assert _find_unsupported_claims("Accuracy hit 75.51% on that data.", CHUNKS) == []
 
     def test_unsupported_percentage_is_found(self):
         assert _find_unsupported_claims("Roughly 62% of users agreed.", CHUNKS) == ["62%"]
@@ -41,9 +41,9 @@ class TestClaimFinder:
         assert _find_unsupported_claims("It scored 91.2%.", chunks) == []
 
     def test_prompt_facts_count_as_support(self):
-        # 94.75% and the GitHub URL live in the generation prompt's fact list
+        # 75.51% and the GitHub URL live in the generation prompt's fact list
         claims = _find_unsupported_claims(
-            "See https://github.com/iNoahCodeGuy — 94.75% accuracy.", []
+            "See https://github.com/iNoahCodeGuy — 75.51% accuracy.", []
         )
         assert claims == []
 
@@ -85,7 +85,7 @@ class TestGateModes:
     def test_clean_answer_is_safe_in_any_mode(self, monkeypatch):
         for mode in ("log", "enforce"):
             monkeypatch.setenv("HALLUCINATION_GATE", mode)
-            state = _state("Accuracy hit 94.75% — details in the repo.")
+            state = _state("Accuracy hit 75.51% — details in the repo.")
             state.update(hallucination_check(state) or {})
             assert state["hallucination_safe"] is True
             assert "hallucination_findings" not in state["analytics_metadata"]

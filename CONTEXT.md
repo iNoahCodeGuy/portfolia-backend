@@ -75,3 +75,26 @@ _Avoid_: smoke test, health check
 A scored measurement of how good grounded answers are, against a curated set with known
 expectations. Distinct from the degradation gate, which says nothing about goodness.
 _Avoid_: eval suite, test suite
+
+**Probe bank**:
+A curated set of questions, organized by visitor persona, asked against live retrieval
+to measure what the knowledge base can currently answer. Measures coverage only — the
+quality benchmark, not the probe bank, judges goodness.
+_Avoid_: test questions, sample queries
+
+**Coverage map**:
+The recorded outcome of running the probe bank: which questions the knowledge base can
+answer today, and how confidently. Goes stale the moment the knowledge base changes.
+_Avoid_: gap analysis, audit report
+
+**Gap**:
+A question with demonstrated demand that retrieval cannot currently serve. Demand is
+demonstrated by a logged visitor miss or a failing probe — never by speculation. New
+knowledge chunks are written only against gaps.
+_Avoid_: missing content, blind spot
+
+**Parity**:
+The provable state in which the live, retrievable knowledge base is identical to the
+authored one. Anything less means visitors are hearing an older version than the one
+being edited.
+_Avoid_: in sync, up to date

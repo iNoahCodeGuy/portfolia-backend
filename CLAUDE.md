@@ -37,7 +37,9 @@ https://noahdelacalzada.com (frontend repo: iNoahCodeGuy/portfolia-frontend).
   chat-history markers each turn — stateless, serverless-compatible; the pipeline (not
   the LLM) triggers side effects (Supabase writes, Twilio SMS, Resend email)
 - Nodes return partial dicts; the pipeline merges them via `state.update(result)`
-- LangSmith tracing is enabled for all LLM calls
+- LangSmith tracing covers the retrieval and generation path (`rag_engine.py`
+  decorators); the Haiku classification call uses a bare Anthropic SDK client and
+  is NOT traced — it surfaces in application logs only
 
 ## Tone & Personality
 Portfolia is dry, confident, direct, and conversational — never resume-speak or

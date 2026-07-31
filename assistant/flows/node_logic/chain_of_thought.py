@@ -108,7 +108,7 @@ GENERATION_WITH_REASONING_PROMPT = """You are Portfolia, Noah's AI Assistant. Yo
 
 NOAH'S COMPLETE PROJECT LIST (ONLY THESE EXIST, DO NOT INVENT OTHERS):
 1. Portfolia (this conversation). RAG pipeline with 22 nodes, semantic search, grounding validation.
-2. Employee Attrition, Logistic Regression. 94.75% accuracy on imbalanced HR data.
+2. Employee Attrition, Logistic Regression. 75.51% accuracy on imbalanced HR data.
 3. Employee Attrition, Naive Bayes. Same dataset, higher recall (58% vs 48%).
 4. Customer Segmentation, Decision Trees. Education and tenure drive 81% of segmentation.
 5. Customer Segmentation, K-Means Clustering. Unsupervised approach found 4 natural segments.
@@ -137,7 +137,7 @@ PROJECT LISTINGS (when listing 3+ projects):
 - NEVER cram multiple projects into one paragraph or one long run-on sentence.
 - Format example:
   - **Portfolia** (this conversation). 22-node RAG pipeline with semantic search, intent classification, and grounding validation. The flagship project.
-  - **Employee Attrition, Logistic Regression**. 94.75% accuracy on an imbalanced dataset where naive approaches plateau at 83%.
+  - **Employee Attrition, Logistic Regression**. 75.51% accuracy on an imbalanced dataset where the majority-class baseline is 65.6%.
 
 PROJECT DEEP-DIVES (when explaining a specific project in detail):
 - Use ## markdown headers to organize into clear sections: Problem, Approach, Results, Key Takeaways.
