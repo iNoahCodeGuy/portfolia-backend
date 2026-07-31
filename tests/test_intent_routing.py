@@ -107,3 +107,53 @@ def test_classifier_outage_fails_open_to_knowledge_query():
     state = _classify(_state("what is Noah's background?"))
     assert state["message_intent"] == "knowledge_query"
     assert state["skip_rag"] is False
+
+
+class TestTerseTechnicalQueriesReachRetrieval:
+    """Regression: one-word infrastructure questions must not be deflected.
+
+    Production retrieval_logs, 2026-07-15: the only organic visitor in the
+    logs asked "database used for this", was told it was outside what the
+    assistant covers, retried "database" two minutes later in a fresh
+    session, and was deflected identically. No retrieval ran either time —
+    even though architecture_kb.csv carries a full database-schema chunk.
+
+    These route through the deterministic keyword check, so they hold even
+    when the classifier would have said off_topic.
+    """
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "database",
+            "stack",
+            "backend",
+            "architecture",
+            "pipeline",
+            "supabase",
+            "pgvector",
+            "retrieval",
+            "embeddings",
+            "api",
+            "deployment",
+            "testing",
+        ],
+    )
+    def test_terse_technical_word_reaches_rag(self, query):
+        FakeAnthropic.canned_response = "off_topic|neutral"
+        state = _classify(_state(query))
+        assert state["message_intent"] == "knowledge_query", (
+            f"'{query}' was deflected instead of retrieved"
+        )
+        assert state["skip_rag"] is False
+
+    def test_case_and_whitespace_do_not_defeat_the_guard(self):
+        FakeAnthropic.canned_response = "off_topic|neutral"
+        state = _classify(_state("  Database  "))
+        assert state["message_intent"] == "knowledge_query"
+
+    def test_genuinely_off_topic_still_deflects(self):
+        # The guard must not swallow the off_topic path wholesale.
+        FakeAnthropic.canned_response = "off_topic|neutral"
+        state = _classify(_state("What's the weather in Tokyo?"))
+        assert state["message_intent"] == "off_topic"

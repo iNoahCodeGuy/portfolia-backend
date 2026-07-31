@@ -615,6 +615,17 @@ def _check_topic_keywords(state: ConversationState, query: str) -> ConversationS
         # Project-specific single words (prevent Haiku misclassification)
         "attrition", "heatmap", "segmentation", "clustering",
         "regression", "streamlit", "portfolia",
+        # Infrastructure words. A real visitor asked "database used for this",
+        # then "database" two minutes later in a fresh session, and was
+        # deflected as off-topic both times — no retrieval ran either time,
+        # despite architecture_kb carrying a full database-schema chunk
+        # (production retrieval_logs, 2026-07-15). Terse infrastructure
+        # questions are the same failure class as bare project names.
+        "database", "stack", "backend", "frontend", "infrastructure",
+        "architecture", "pipeline", "deployment", "hosting", "api",
+        "supabase", "pgvector", "postgres", "fastapi", "railway",
+        "embeddings", "retrieval", "rag", "vector", "llm", "models",
+        "observability", "monitoring", "testing", "tests", "security",
     }
     if query_lower in _single_topic_words:
         logger.info(f"Single-topic word classified as knowledge_query: {query}")
