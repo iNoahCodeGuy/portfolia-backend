@@ -87,3 +87,62 @@ def test_no_purged_fabrication_reenters_the_kb():
 def test_kb_is_nonempty_and_parseable():
     total = sum(1 for _ in _iter_cells())
     assert total > 500, "data/*.csv parsed to suspiciously few cells"
+
+
+# --- Voice lints (ticket #6) -------------------------------------------------
+# The mechanical half of the persona standard in CLAUDE.local.md. Judgment rules
+# (problem-first teaching shape, deadpan register) stay with human/model review;
+# only rules a regex can decide honestly live here.
+
+BANNED_PHRASES = [
+    "Great question",
+    "I'd be happy to",
+    "I would be happy to",
+    "Let me break that down",
+    "That's a really interesting",
+    # hype adjectives that do the work evidence should do
+    "cutting-edge",
+    "state-of-the-art",
+    "seamlessly",
+    "Perfect for",
+]
+
+
+def _visible_cells():
+    """Chunk cells only — skips the CSV header row, which is structural."""
+    for name, row_num, cell in _iter_cells():
+        if row_num == 1:
+            continue
+        yield name, row_num, cell
+
+
+def test_no_emoji_in_the_kb():
+    offenders = []
+    for name, row_num, cell in _visible_cells():
+        for ch in cell:
+            # Emoji and pictographs live above the BMP or in the misc-symbols
+            # blocks. Em dashes, arrows and typographic quotes are legitimate.
+            if ord(ch) > 0x1F000 or 0x2600 <= ord(ch) <= 0x27BF:
+                offenders.append(f"{name}:{row_num} {ch!r}")
+    assert not offenders, f"emoji in knowledge chunks: {offenders[:10]}"
+
+
+def test_no_exclamation_points_in_the_kb():
+    offenders = []
+    for name, row_num, cell in _visible_cells():
+        # Markdown image syntax and inequality operators are not enthusiasm.
+        prose = re.sub(r"!\[[^\]]*\]", "", cell).replace("!=", "")
+        if "!" in prose:
+            i = prose.index("!")
+            offenders.append(f"{name}:{row_num} ...{prose[max(0, i - 40):i + 10]}")
+    assert not offenders, f"exclamation points in knowledge chunks: {offenders[:10]}"
+
+
+@pytest.mark.parametrize("phrase", BANNED_PHRASES)
+def test_banned_register_phrase_is_absent(phrase):
+    offenders = [
+        f"{name}:{row_num}"
+        for name, row_num, cell in _visible_cells()
+        if phrase.lower() in cell.lower()
+    ]
+    assert not offenders, f"'{phrase}' is off-voice; found in: {offenders[:10]}"
