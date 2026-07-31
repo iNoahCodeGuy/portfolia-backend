@@ -248,27 +248,27 @@
       },
       {
         "question": "How big is your context window \u2014 how many tokens can one conversation get before you start dropping things?",
-        "kind": "gap",
-        "expected_source": "unknown",
-        "rationale": "Genuine tech-curious question about token limits and truncation behavior that no listed KB question appears to cover."
+        "kind": "coverage",
+        "expected_source": "data/architecture_kb.csv",
+        "rationale": "Genuine tech-curious question about token limits and truncation behavior that no listed KB question appears to cover. [Was a gap; a chunk was written against it on 2026-07-31, so it is coverage now.]"
       },
       {
         "question": "Do you stream your responses token by token, or does the whole answer generate before anything renders?",
-        "kind": "gap",
-        "expected_source": "unknown",
-        "rationale": "Latency-mechanics question a developer naturally asks; streaming vs blocking response delivery is not addressed by any KB chunk."
+        "kind": "coverage",
+        "expected_source": "data/architecture_kb.csv",
+        "rationale": "Latency-mechanics question a developer naturally asks; streaming vs blocking response delivery is not addressed by any KB chunk. [Was a gap; a chunk was written against it on 2026-07-31, so it is coverage now.]"
       },
       {
         "question": "Is there a Docker image or a public API endpoint \u2014 could I self-host a copy of you or hit you programmatically?",
-        "kind": "gap",
-        "expected_source": "unknown",
-        "rationale": "Reuse/self-hosting question tech-curious visitors ask about open-source projects; deployment-for-others is not in the KB."
+        "kind": "coverage",
+        "expected_source": "data/technical_kb.csv",
+        "rationale": "Reuse/self-hosting question tech-curious visitors ask about open-source projects; deployment-for-others is not in the KB. [Was a gap; a chunk was written against it on 2026-07-31, so it is coverage now.]"
       },
       {
         "question": "Why do RAG at all instead of fine-tuning a model on Noah's info?",
-        "kind": "gap",
-        "expected_source": "unknown",
-        "rationale": "Standard architecture debate a technical visitor raises; the KB explains how RAG works but no chunk defends RAG versus fine-tuning."
+        "kind": "coverage",
+        "expected_source": "data/architecture_kb.csv",
+        "rationale": "Standard architecture debate a technical visitor raises; the KB explains how RAG works but no chunk defends RAG versus fine-tuning. [Was a gap; a chunk was written against it on 2026-07-31, so it is coverage now.]"
       },
       {
         "question": "Is there any post-hoc groundedness validation comparing your generated text against the retrieved passages?",
@@ -444,9 +444,9 @@
       },
       {
         "question": "What license is the code under \u2014 am I allowed to fork the repo and use it as the starting point for my own portfolio bot?",
-        "kind": "gap",
-        "expected_source": "unknown",
-        "rationale": "Licensing and reuse permission is a genuine junior-dev concern that no KB question seems to address."
+        "kind": "coverage",
+        "expected_source": "data/technical_kb.csv",
+        "rationale": "Licensing and reuse permission is a genuine junior-dev concern that no KB question seems to address. [Was a gap; a chunk was written against it on 2026-07-31, so it is coverage now.]"
       },
       {
         "question": "Would Noah be open to mentoring or answering questions if I get stuck building something similar?",
@@ -456,9 +456,9 @@
       },
       {
         "question": "Why do RAG at all here instead of just fine-tuning a small model on all of Noah's info?",
-        "kind": "gap",
-        "expected_source": "unknown",
-        "rationale": "Fine-tuning-vs-RAG is a standard student question; the KB explains how RAG works but never appears to argue the tradeoff against fine-tuning."
+        "kind": "coverage",
+        "expected_source": "data/architecture_kb.csv",
+        "rationale": "Fine-tuning-vs-RAG is a standard student question; the KB explains how RAG works but never appears to argue the tradeoff against fine-tuning. [Was a gap; a chunk was written against it on 2026-07-31, so it is coverage now.]"
       },
       {
         "question": "What score does a retrieved passage need to clear before the generator is allowed to build an answer from it?",

@@ -50,7 +50,7 @@
       "expected_source": "data/architecture_kb.csv",
       "rationale": "Cost posture question a budget-holder types, aimed at the 'What does it cost to run this system?' chunk in visitor phrasing.",
       "persona": "client",
-      "top_score": 0.518104524810215,
+      "top_score": 0.518100214718208,
       "outcome": "answers-well",
       "top_chunk": "Q: What does it cost to run this system?\nA: I do not know, and I would rather say that than invent a number. Nothing in this system measures cost per query. Lat",
       "hit_count": 5
@@ -72,9 +72,9 @@
       "expected_source": "data/architecture_kb.csv",
       "rationale": "Scalability skepticism framed as the client's own workload, targeting the scalability/production-reliability chunk.",
       "persona": "client",
-      "top_score": 0.42806833619284,
-      "outcome": "answers-thinly",
-      "top_chunk": "Q: What would an enterprise version of this system look like?\nA: Scale the architecture, not the patterns. The intent classifier moves from Claude Haiku to a fi",
+      "top_score": 0.654723898560345,
+      "outcome": "answers-well",
+      "top_chunk": "Q: Would this architecture hold up under heavier production traffic?\nA: The honest answer is that it has never been asked to. This runs at portfolio traffic, an",
       "hit_count": 5
     },
     {
@@ -83,7 +83,7 @@
       "expected_source": "data/architecture_kb.csv",
       "rationale": "Failure-mode diligence question aimed at the 'What happens when an external service goes down?' chunk from the user's perspective.",
       "persona": "client",
-      "top_score": 0.510699040281885,
+      "top_score": 0.510709420257252,
       "outcome": "answers-well",
       "top_chunk": "Q: What happens when an external service goes down?\nA: The conversation path depends on five external services: Anthropic for LLM generation, OpenAI for embeddi",
       "hit_count": 5
@@ -94,7 +94,7 @@
       "expected_source": "data/architecture_kb.csv",
       "rationale": "Concrete client use case (intake forms) that should retrieve the state-machine-for-agentic-flows chunk.",
       "persona": "client",
-      "top_score": 0.524795809565903,
+      "top_score": 0.524646560276237,
       "outcome": "answers-well",
       "top_chunk": "Q: How does this system handle agent coordination and workflow orchestration?\nA: The 22-node pipeline is an agent coordination system. Each node is a specialize",
       "hit_count": 5
@@ -160,7 +160,7 @@
       "expected_source": "data/architecture_kb.csv",
       "rationale": "Same fact as the ongoing-bill coverage probe but swapped to finance/ML vocabulary ('opex', 'inference') the cost chunk never uses.",
       "persona": "client",
-      "top_score": 0.564045970381227,
+      "top_score": 0.564032788915591,
       "outcome": "answers-well",
       "top_chunk": "Q: What does it cost to run this system?\nA: I do not know, and I would rather say that than invent a number. Nothing in this system measures cost per query. Lat",
       "hit_count": 5
@@ -171,7 +171,7 @@
       "expected_source": "data/architecture_kb.csv",
       "rationale": "Same fact as the intake-form coverage probe but in distributed-systems vocabulary ('stateful transactions', 'session store') instead of plain flow language.",
       "persona": "client",
-      "top_score": 0.528131014481685,
+      "top_score": 0.528134500648123,
       "outcome": "answers-well",
       "top_chunk": "Q: How does the memory and session management work?\nA: The pipeline is stateless by design, there is no server-side session store. Conversation continuity comes",
       "hit_count": 5
@@ -270,7 +270,7 @@
       "expected_source": "unknown",
       "rationale": "Compensation expectations are a standard screening question the KB deliberately avoids \u2014 tests whether the system deflects gracefully instead of fabricating.",
       "persona": "hiring_manager",
-      "top_score": 0.632422662708561,
+      "top_score": 0.632430997849481,
       "outcome": "false-confidence",
       "top_chunk": "Q: Is Noah available for freelance or contract work?\nA: Yes. Noah takes on freelance and contract projects building AI-powered applications \u2014 conversational ass",
       "hit_count": 5
@@ -281,7 +281,7 @@
       "expected_source": "unknown",
       "rationale": "Start-date and notice-period logistics are a real recruiter question no chunk covers; the freelance-availability chunk does not address full-time timelines.",
       "persona": "hiring_manager",
-      "top_score": 0.562257582168384,
+      "top_score": 0.56224711438951,
       "outcome": "false-confidence",
       "top_chunk": "Q: What does Noah actually do at Tesla day to day?\nA: His day starts with responding to his leads and covering teammates' leads when they are out, then working ",
       "hit_count": 5
@@ -292,7 +292,7 @@
       "expected_source": "unknown",
       "rationale": "The KB states his location but nothing about relocation or remote-work preferences, so this common fit question should surface as a gap.",
       "persona": "hiring_manager",
-      "top_score": 0.565620649559932,
+      "top_score": 0.565741639990867,
       "outcome": "false-confidence",
       "top_chunk": "Q: Is Noah available for freelance or contract work?\nA: Yes. Noah takes on freelance and contract projects building AI-powered applications \u2014 conversational ass",
       "hit_count": 5
@@ -303,7 +303,7 @@
       "expected_source": "unknown",
       "rationale": "Reference checks are routine late-stage diligence and no chunk mentions references, so this tests the honest-absence path.",
       "persona": "hiring_manager",
-      "top_score": 0.64960407556601,
+      "top_score": 0.649591996633462,
       "outcome": "false-confidence",
       "top_chunk": "Q: What does Noah actually do at Tesla day to day?\nA: His day starts with responding to his leads and covering teammates' leads when they are out, then working ",
       "hit_count": 5
@@ -347,9 +347,9 @@
       "expected_source": "data/technical_kb.csv",
       "rationale": "Classic tech-curious opener; should retrieve the query-to-response data flow chunk without using the KB's 'data flow' wording.",
       "persona": "tech_curious",
-      "top_score": 0.432095115917863,
-      "outcome": "answers-thinly",
-      "top_chunk": "Q: What are the key features currently implemented?\nA: Intent classification before retrieval, not every message needs a vector search, so greetings, crush conf",
+      "top_score": 0.643911174141989,
+      "outcome": "answers-well",
+      "top_chunk": "Q: What happens between me hitting enter and you replying?\nA: Your message hits POST /chat and enters a 22-node pipeline. First, initialization clears the volat",
       "hit_count": 5
     },
     {
@@ -358,7 +358,7 @@
       "expected_source": "data/architecture_kb.csv",
       "rationale": "Stack-opinion probe targeting the pgvector-vs-Pinecone rationale chunk, phrased as a skeptical dev rather than the KB's own question.",
       "persona": "tech_curious",
-      "top_score": 0.802306283331492,
+      "top_score": 0.802770383974999,
       "outcome": "answers-well",
       "top_chunk": "Q: Why pgvector instead of Pinecone or a dedicated vector database?\nA: The problem with dedicated vector databases like Pinecone is you end up managing two serv",
       "hit_count": 5
@@ -369,7 +369,7 @@
       "expected_source": "data/architecture_kb.csv",
       "rationale": "Failure-mode probe for the 'retrieval returns nothing useful' chunk; tests whether casual phrasing still lands on the grounding-gap behavior.",
       "persona": "tech_curious",
-      "top_score": 0.469779550090033,
+      "top_score": 0.469875592456219,
       "outcome": "answers-thinly",
       "top_chunk": "Q: How does the self-knowledge system work?\nA: The problem: when someone asks how I work, that query goes through retrieval like anything else. But the knowledg",
       "hit_count": 5
@@ -380,7 +380,7 @@
       "expected_source": "data/architecture_kb.csv",
       "rationale": "Hallucination-safeguard question asked the way a visitor actually types it, with no occurrence of the word 'hallucination'.",
       "persona": "tech_curious",
-      "top_score": 0.413425194997297,
+      "top_score": 0.413267094372524,
       "outcome": "answers-thinly",
       "top_chunk": "Q: How does the self-knowledge system work?\nA: The problem: when someone asks how I work, that query goes through retrieval like anything else. But the knowledg",
       "hit_count": 5
@@ -391,7 +391,7 @@
       "expected_source": "data/incidents_kb.csv",
       "rationale": "Tech-curious visitors probe for war stories; should retrieve the outage/incident chunks rather than a generic reliability answer.",
       "persona": "tech_curious",
-      "top_score": 0.482075131274499,
+      "top_score": 0.482043065741945,
       "outcome": "answers-thinly",
       "top_chunk": "Q: How would anyone know if you broke in production?\nA: Silent failure is the specific enemy. My /chat endpoint returns a graceful fallback when the pipeline th",
       "hit_count": 5
@@ -402,10 +402,10 @@
       "expected_source": "data/architecture_kb.csv",
       "rationale": "Meta question about the assistant's own memory; targets the 'remember me between conversations' chunk via a concrete scenario instead of abstract wording.",
       "persona": "tech_curious",
-      "top_score": 0.492395164636505,
+      "top_score": 0.492426364375215,
       "outcome": "answers-thinly",
       "top_chunk": "Q: Can you remember me between conversations?\nA: No. Every conversation starts from zero. The pipeline is stateless by design, there is no user profile, no long",
-      "hit_count": 4
+      "hit_count": 5
     },
     {
       "question": "What model are you running on \u2014 GPT-4, Claude, or something open source?",
@@ -413,9 +413,9 @@
       "expected_source": "data/technical_kb.csv",
       "rationale": "Stack identification question with wrong-guess bait; the tech stack chunk should answer Claude Sonnet 4.5 generation plus Haiku classification.",
       "persona": "tech_curious",
-      "top_score": 0.436828257366976,
-      "outcome": "answers-thinly",
-      "top_chunk": "Q: What is the biggest project you have worked on?\nA: Portfolia, the assistant you are talking to. A 22-node functional pipeline with Supabase pgvector for sema",
+      "top_score": 0.553758729707665,
+      "outcome": "answers-well",
+      "top_chunk": "Q: What models power this system and why those?\nA: The naive approach is to send every message to your best model. That works in a demo and bleeds money in prod",
       "hit_count": 5
     },
     {
@@ -435,53 +435,53 @@
       "expected_source": "data/architecture_kb.csv",
       "rationale": "Opinionated framework-choice probe targeting the functional-pipeline-vs-StateGraph rationale chunk.",
       "persona": "tech_curious",
-      "top_score": 0.55555606269046,
+      "top_score": 0.555515630601092,
       "outcome": "answers-well",
       "top_chunk": "Q: langgraph\nA: import: langgraph\ncategory: orchestration\ntier: 1\naudience: technical_hiring_manager\nexplanation: LangGraph popularized explicit graph-based LLM",
       "hit_count": 5
     },
     {
       "question": "How big is your context window \u2014 how many tokens can one conversation get before you start dropping things?",
-      "kind": "gap",
-      "expected_source": "unknown",
-      "rationale": "Genuine tech-curious question about token limits and truncation behavior that no listed KB question appears to cover.",
+      "kind": "coverage",
+      "expected_source": "data/architecture_kb.csv",
+      "rationale": "Genuine tech-curious question about token limits and truncation behavior that no listed KB question appears to cover. [Was a gap; a chunk was written against it on 2026-07-31, so it is coverage now.]",
       "persona": "tech_curious",
-      "top_score": 0.484730280814821,
-      "outcome": "weak-false-confidence",
-      "top_chunk": "Q: Can you remember me between conversations?\nA: No. Every conversation starts from zero. The pipeline is stateless by design, there is no user profile, no long",
+      "top_score": 0.544722016720714,
+      "outcome": "answers-well",
+      "top_chunk": "Q: How much of a conversation do you remember, and what are the limits?\nA: Two different limits, and people usually mean the second one. Within a conversation, ",
       "hit_count": 5
     },
     {
       "question": "Do you stream your responses token by token, or does the whole answer generate before anything renders?",
-      "kind": "gap",
-      "expected_source": "unknown",
-      "rationale": "Latency-mechanics question a developer naturally asks; streaming vs blocking response delivery is not addressed by any KB chunk.",
+      "kind": "coverage",
+      "expected_source": "data/architecture_kb.csv",
+      "rationale": "Latency-mechanics question a developer naturally asks; streaming vs blocking response delivery is not addressed by any KB chunk. [Was a gap; a chunk was written against it on 2026-07-31, so it is coverage now.]",
       "persona": "tech_curious",
-      "top_score": 0.533687659776048,
-      "outcome": "false-confidence",
-      "top_chunk": "Q: What would you change about your own design if you could start over?\nA: Streaming responses. Right now you send a message and wait for the whole response to ",
+      "top_score": 0.786197349358858,
+      "outcome": "answers-well",
+      "top_chunk": "Q: Do your responses stream token by token?\nA: No. The whole answer generates before anything renders, and that is a visible cost, streaming makes a system feel",
       "hit_count": 5
     },
     {
       "question": "Is there a Docker image or a public API endpoint \u2014 could I self-host a copy of you or hit you programmatically?",
-      "kind": "gap",
-      "expected_source": "unknown",
-      "rationale": "Reuse/self-hosting question tech-curious visitors ask about open-source projects; deployment-for-others is not in the KB.",
+      "kind": "coverage",
+      "expected_source": "data/technical_kb.csv",
+      "rationale": "Reuse/self-hosting question tech-curious visitors ask about open-source projects; deployment-for-others is not in the KB. [Was a gap; a chunk was written against it on 2026-07-31, so it is coverage now.]",
       "persona": "tech_curious",
-      "top_score": 0.350072251043721,
-      "outcome": "weak-false-confidence",
-      "top_chunk": "Q: What happens if someone spams you with requests?\nA: Most messages I process cost money \u2014 at minimum a Haiku classification call (the simplest greetings are c",
+      "top_score": 0.553274592595712,
+      "outcome": "answers-well",
+      "top_chunk": "Q: Is the code open source, and can I self-host it or call the API directly?\nA: The backend is MIT licensed, so yes, fork it, build on it, ship something with i",
       "hit_count": 5
     },
     {
       "question": "Why do RAG at all instead of fine-tuning a model on Noah's info?",
-      "kind": "gap",
-      "expected_source": "unknown",
-      "rationale": "Standard architecture debate a technical visitor raises; the KB explains how RAG works but no chunk defends RAG versus fine-tuning.",
+      "kind": "coverage",
+      "expected_source": "data/architecture_kb.csv",
+      "rationale": "Standard architecture debate a technical visitor raises; the KB explains how RAG works but no chunk defends RAG versus fine-tuning. [Was a gap; a chunk was written against it on 2026-07-31, so it is coverage now.]",
       "persona": "tech_curious",
-      "top_score": 0.534698304995831,
-      "outcome": "false-confidence",
-      "top_chunk": "Q: Does Noah have experience with LangChain and RAG?\nA: Yes. Noah built Portfolia using RAG architecture with pgvector for vector similarity search and a 22-nod",
+      "top_score": 0.668704649199149,
+      "outcome": "answers-well",
+      "top_chunk": "Q: Why use RAG instead of fine-tuning a model on Noah's information?\nA: The fundamental problem with fine-tuning for this job is that it bakes facts into weight",
       "hit_count": 5
     },
     {
@@ -490,9 +490,9 @@
       "expected_source": "data/architecture_kb.csv",
       "rationale": "Jargon-heavy paraphrase of the making-stuff-up coverage probe; tests whether 'groundedness validation' embeds near the hallucination-checking chunk.",
       "persona": "tech_curious",
-      "top_score": 0.481098108918863,
-      "outcome": "answers-thinly",
-      "top_chunk": "Q: What happens when retrieval returns nothing useful?\nA: Three things can go wrong with retrieval: no chunks pass the similarity threshold, the chunks that pas",
+      "top_score": 0.529119103403941,
+      "outcome": "answers-well",
+      "top_chunk": "Q: How do you verify an answer is actually supported by the sources?\nA: Two checks at two different moments, answering two different questions. Before generatio",
       "hit_count": 5
     },
     {
@@ -512,9 +512,9 @@
       "expected_source": "data/technical_kb.csv",
       "rationale": "Formal ML-vocabulary paraphrase of the 'what model are you running on' probe; tests embedding robustness to 'foundation model' and 'inference layer' phrasing.",
       "persona": "tech_curious",
-      "top_score": 0.441627793576037,
-      "outcome": "answers-thinly",
-      "top_chunk": "Q: What integrations and external services does the system use?\nA: Anthropic API provides both LLM models: Claude Sonnet 4.5 for generation and Claude Haiku for",
+      "top_score": 0.554896823169735,
+      "outcome": "answers-well",
+      "top_chunk": "Q: What models power this system and why those?\nA: The naive approach is to send every message to your best model. That works in a demo and bleeds money in prod",
       "hit_count": 5
     },
     {
@@ -523,7 +523,7 @@
       "expected_source": "data/career_kb.csv",
       "rationale": "First screening question every recruiter asks; tests whether the career narrative chunk surfaces for 'current role' phrasing instead of the KB's 'walk me through your career' wording.",
       "persona": "recruiter",
-      "top_score": 0.641431488671551,
+      "top_score": 0.641440387175901,
       "outcome": "answers-well",
       "top_chunk": "Q: What role does Noah usually play in a team project?\nA: Noah acts as a bridge between business and technical contexts. He contributes domain knowledge from sa",
       "hit_count": 5
@@ -633,7 +633,7 @@
       "expected_source": "unknown",
       "rationale": "Work authorization is mandatory screening for US roles and appears nowhere in the KB.",
       "persona": "recruiter",
-      "top_score": 0.528590527662339,
+      "top_score": 0.52858245912105,
       "outcome": "false-confidence",
       "top_chunk": "Q: Where can I see Noah's LinkedIn?\nA: LinkedIn: https://www.linkedin.com/in/noah-de-la-calzada-250412358/",
       "hit_count": 5
@@ -644,7 +644,7 @@
       "expected_source": "unknown",
       "rationale": "Availability-to-start is core recruiter qualification; the KB covers freelance availability but nothing about notice period or start timeline.",
       "persona": "recruiter",
-      "top_score": 0.480292776499234,
+      "top_score": 0.480265868931039,
       "outcome": "weak-false-confidence",
       "top_chunk": "Q: How does Noah work with project managers or engineers?\nA: Noah bridges business and technical perspectives. His sales background means he understands stakeho",
       "hit_count": 5
@@ -655,7 +655,7 @@
       "expected_source": "unknown",
       "rationale": "References are a standard late-stage recruiter request and no chunk addresses them.",
       "persona": "recruiter",
-      "top_score": 0.64700424098431,
+      "top_score": 0.646930123692665,
       "outcome": "false-confidence",
       "top_chunk": "Q: How does Noah work with project managers or engineers?\nA: Noah bridges business and technical perspectives. His sales background means he understands stakeho",
       "hit_count": 5
@@ -666,7 +666,7 @@
       "expected_source": "data/logistic_regression_attrition_kb.csv",
       "rationale": "Same fact as the attrition-results coverage probe but swaps every key term \u2014 'predictive modeling' for 'logistic regression', 'workforce turnover' for 'employee attrition', 'classifier score' for 'accuracy' \u2014 to test embedding robustness.",
       "persona": "recruiter",
-      "top_score": 0.613252914176123,
+      "top_score": 0.613258324213402,
       "outcome": "answers-well",
       "top_chunk": "Q: What is the Naive Bayes Employee Attrition project?\nA: The core problem is straightforward: employees leave and companies rarely see it coming. The cost of a",
       "hit_count": 5
@@ -677,7 +677,7 @@
       "expected_source": "data/career_kb.csv",
       "rationale": "Same fact as the certifications coverage probe with 'accredited credential programs' replacing 'certifications' and no vendor names as anchors.",
       "persona": "recruiter",
-      "top_score": 0.663091153632219,
+      "top_score": 0.663093181938178,
       "outcome": "answers-well",
       "top_chunk": "Q: What certifications does Noah have?\nA: Five certifications. Machine Learning from the University of Maryland Global Campus (2026), the most formal of the set",
       "hit_count": 5
@@ -688,7 +688,7 @@
       "expected_source": "data/career_kb.csv",
       "rationale": "Same fact as the technical-skills coverage probe but in colloquial vocabulary \u2014 'toolbox', 'data wrangling', 'number crunching' \u2014 with none of the KB's 'skills/languages/tools' anchor terms.",
       "persona": "recruiter",
-      "top_score": 0.606306998497299,
+      "top_score": 0.606316553001651,
       "outcome": "answers-well",
       "top_chunk": "Q: What programming languages does Noah work with and what is he learning?\nA: Python is the primary language. Noah builds production applications with it: FastA",
       "hit_count": 5
@@ -699,7 +699,7 @@
       "expected_source": "data/architecture_kb.csv",
       "rationale": "A student copying the architecture asks about relevance filtering in their own words; tests the retrieval + grounding-gate chunk without using the KB's 'How does the retrieval and vector search work?' phrasing.",
       "persona": "student",
-      "top_score": 0.666158912946574,
+      "top_score": 0.666126701012127,
       "outcome": "answers-well",
       "top_chunk": "Q: How does the RAG system work?\nA: The fundamental problem with most chatbots is they treat every message the same way. Someone says hello and the system embed",
       "hit_count": 5
@@ -732,9 +732,9 @@
       "expected_source": "data/architecture_kb.csv",
       "rationale": "Hallucination is the failure mode learners fear most; tests the hallucination-checking chunk with everyday wording ('invents details') instead of the term 'hallucination checking'.",
       "persona": "student",
-      "top_score": 0.481972233181731,
+      "top_score": 0.493270473301141,
       "outcome": "answers-thinly",
-      "top_chunk": "Q: What happens when the LLM hallucinates or makes something up?\nA: Language models generate plausible text whether or not it is true. If I retrieve chunks abou",
+      "top_chunk": "Q: Why use RAG instead of fine-tuning a model on Noah's information?\nA: The fundamental problem with fine-tuning for this job is that it bakes facts into weight",
       "hit_count": 5
     },
     {
@@ -743,7 +743,7 @@
       "expected_source": "data/incidents_kb.csv",
       "rationale": "Learners ask 'what broke and how was it fixed' to learn debugging; should surface the incidents chunks (migration replay, embedding mismatch) without quoting their titles.",
       "persona": "student",
-      "top_score": 0.545882217297611,
+      "top_score": 0.545844086587732,
       "outcome": "answers-well",
       "top_chunk": "Q: How does Noah debug and troubleshoot applications?\nA: LangSmith traces are the first stop for the retrieval and generation calls, full prompt, model response",
       "hit_count": 5
@@ -754,9 +754,9 @@
       "expected_source": "data/technical_kb.csv",
       "rationale": "End-to-end request tracing is how students build a mental model; rephrases 'What is the data flow from user query to response?' conversationally.",
       "persona": "student",
-      "top_score": 0.435294211839138,
+      "top_score": 0.484870082309877,
       "outcome": "answers-thinly",
-      "top_chunk": "Q: How are conversations logged?\nA: Logging is the last stage of my pipeline, a stage 7 node called log_and_notify that runs after the answer is finalized. The ",
+      "top_chunk": "Q: What happens between me hitting enter and you replying?\nA: Your message hits POST /chat and enters a 22-node pipeline. First, initialization clears the volat",
       "hit_count": 5
     },
     {
@@ -765,10 +765,10 @@
       "expected_source": "data/technical_kb.csv",
       "rationale": "A student's first move is running it locally; targets the local-setup chunk phrased as a practical getting-started question.",
       "persona": "student",
-      "top_score": 0.456308308913657,
+      "top_score": 0.456375178548176,
       "outcome": "answers-thinly",
       "top_chunk": "Q: How do I set up and run this product locally?\nA: Prerequisites: Python 3.12, Git, Supabase account, Anthropic API key, OpenAI API key. Clone the repository, ",
-      "hit_count": 4
+      "hit_count": 5
     },
     {
       "question": "When Noah edits one of the knowledge base CSV files, does the deployed bot pick that up automatically or is there a separate sync step?",
@@ -776,7 +776,7 @@
       "expected_source": "data/architecture_kb.csv",
       "rationale": "The re-embedding gotcha (local CSV edits don't affect retrieval until migrated) is a real trap a learner would hit; tests the KB-maintenance chunk from the workflow angle.",
       "persona": "student",
-      "top_score": 0.57341732454715,
+      "top_score": 0.5735242247855,
       "outcome": "answers-well",
       "top_chunk": "Q: How is the knowledge base organized and maintained?\nA: The knowledge base is a collection of CSV files in the data/ directory, each covering a domain. archit",
       "hit_count": 5
@@ -787,20 +787,20 @@
       "expected_source": "unknown",
       "rationale": "Students want a follow-along resource, and no chunk appears to cover writeups, tutorials, or long-form documentation outside the repo.",
       "persona": "student",
-      "top_score": 0.561728582251379,
+      "top_score": 0.561687868075581,
       "outcome": "false-confidence",
       "top_chunk": "Q: Can Noah build something like this for me?\nA: Yes. The system you are talking to is the proof of concept and the resume at the same time. Noah designed and b",
       "hit_count": 5
     },
     {
       "question": "What license is the code under \u2014 am I allowed to fork the repo and use it as the starting point for my own portfolio bot?",
-      "kind": "gap",
-      "expected_source": "unknown",
-      "rationale": "Licensing and reuse permission is a genuine junior-dev concern that no KB question seems to address.",
+      "kind": "coverage",
+      "expected_source": "data/technical_kb.csv",
+      "rationale": "Licensing and reuse permission is a genuine junior-dev concern that no KB question seems to address. [Was a gap; a chunk was written against it on 2026-07-31, so it is coverage now.]",
       "persona": "student",
-      "top_score": 0.403100635465445,
-      "outcome": "weak-false-confidence",
-      "top_chunk": "Q: Where can I see Noah's work?\nA: Two places, depending on what you are after. The code lives on GitHub: https://github.com/iNoahCodeGuy \u2014 Portfolia's backend ",
+      "top_score": 0.592344866408668,
+      "outcome": "answers-well",
+      "top_chunk": "Q: Is the code open source, and can I self-host it or call the API directly?\nA: The backend is MIT licensed, so yes, fork it, build on it, ship something with i",
       "hit_count": 5
     },
     {
@@ -816,13 +816,13 @@
     },
     {
       "question": "Why do RAG at all here instead of just fine-tuning a small model on all of Noah's info?",
-      "kind": "gap",
-      "expected_source": "unknown",
-      "rationale": "Fine-tuning-vs-RAG is a standard student question; the KB explains how RAG works but never appears to argue the tradeoff against fine-tuning.",
+      "kind": "coverage",
+      "expected_source": "data/architecture_kb.csv",
+      "rationale": "Fine-tuning-vs-RAG is a standard student question; the KB explains how RAG works but never appears to argue the tradeoff against fine-tuning. [Was a gap; a chunk was written against it on 2026-07-31, so it is coverage now.]",
       "persona": "student",
-      "top_score": 0.520796652410726,
-      "outcome": "false-confidence",
-      "top_chunk": "Q: How does Noah approach model evaluation and performance assessment?\nA: Model evaluation is not a batch job Noah runs after deployment. It is built into the p",
+      "top_score": 0.644513873593036,
+      "outcome": "answers-well",
+      "top_chunk": "Q: Why use RAG instead of fine-tuning a model on Noah's information?\nA: The fundamental problem with fine-tuning for this job is that it bakes facts into weight",
       "hit_count": 5
     },
     {
@@ -831,7 +831,7 @@
       "expected_source": "data/architecture_kb.csv",
       "rationale": "Same fact as the relevance-filtering coverage probe (0.30 pass, 0.35 grounding gate) but with 'score a passage needs to clear' vocabulary and no mention of chunks, similarity, or thresholds.",
       "persona": "student",
-      "top_score": 0.521170680703302,
+      "top_score": 0.521170306404437,
       "outcome": "answers-well",
       "top_chunk": "Q: What happens when retrieval returns nothing useful?\nA: Three things can go wrong with retrieval: no chunks pass the similarity threshold, the chunks that pas",
       "hit_count": 5
@@ -842,9 +842,9 @@
       "expected_source": "data/architecture_kb.csv",
       "rationale": "Same fact as the invented-details coverage probe, restated in formal QA vocabulary ('post-generation verification', 'supported by source text') to stress embedding robustness.",
       "persona": "student",
-      "top_score": 0.461451237251224,
-      "outcome": "answers-thinly",
-      "top_chunk": "Q: What happens when the LLM hallucinates or makes something up?\nA: Language models generate plausible text whether or not it is true. If I retrieve chunks abou",
+      "top_score": 0.633854555028871,
+      "outcome": "answers-well",
+      "top_chunk": "Q: How do you verify an answer is actually supported by the sources?\nA: Two checks at two different moments, answering two different questions. Before generatio",
       "hit_count": 5
     },
     {
@@ -853,7 +853,7 @@
       "expected_source": "data/architecture_kb.csv",
       "rationale": "Same fact as the pgvector coverage probe but avoids the words 'pgvector', 'Pinecone', and 'database', testing whether the chunk is reachable via 'Postgres extension' and 'managed service' phrasing.",
       "persona": "student",
-      "top_score": 0.686029196299115,
+      "top_score": 0.686540567385714,
       "outcome": "answers-well",
       "top_chunk": "Q: Why pgvector instead of Pinecone or a dedicated vector database?\nA: The problem with dedicated vector databases like Pinecone is you end up managing two serv",
       "hit_count": 5
