@@ -13,13 +13,28 @@ https://noahdelacalzada.com (frontend repo: iNoahCodeGuy/portfolia-frontend).
 - **Observability:** LangSmith
 
 ## Project Structure
-- `assistant/flows/conversation_flow.py` — pipeline entry point (`run_conversation_flow`)
+- `assistant/flows/conversation_flow.py` — pipeline entry point (`run_conversation_flow`);
+  also finalizes the answer and records the turn (see "one writer" below)
 - `assistant/flows/node_logic/stage*.py` — node implementations (stage0–stage7)
 - `assistant/flows/capture/` — capture state machines (crush flow, lead capture,
   notifications) + the marker constants both producer and detector must share
 - `assistant/core/rag_engine.py` — RAG orchestration
+- `assistant/core/response_generator.py` — **the** persona prompt (`_build_role_prompt`)
 - `assistant/retrieval/pgvector_retriever.py` — vector search against Supabase
+- `assistant/state/messages.py` — the only place chat_history is read/normalized
 - `api/main.py` — FastAPI app
+
+### Single sources of truth
+Each of these was previously duplicated across modules, and every copy drifted.
+Add to the canonical one; never re-derive locally.
+- Role vocabulary → `stage2_role_routing.ROLE_MODES` / `normalize_role()`
+- "Is this about Portfolia?" → `util_self_knowledge` (three nested predicates)
+- Reading chat_history → `assistant/state/messages.py`
+- Per-turn state reset → `conversation_state.PER_TURN_FIELDS`
+- Retrieval thresholds → `assistant/retrieval/retrieval_constants.py`
+- Persona/voice → `response_generator._build_role_prompt` (the chain-of-thought
+  path adds reasoning context to it; it does not define a second persona)
+- Node counts in prose → derived from `PIPELINE_NODE_NAMES`, never typed
 
 ## Commands
 - Terminal client: `python3 chat_with_portfolia.py` (must use `run_conversation_flow()`, not `generate_response()` directly)
@@ -37,9 +52,13 @@ https://noahdelacalzada.com (frontend repo: iNoahCodeGuy/portfolia-frontend).
   chat-history markers each turn — stateless, serverless-compatible; the pipeline (not
   the LLM) triggers side effects (Supabase writes, Twilio SMS, Resend email)
 - Nodes return partial dicts; the pipeline merges them via `state.update(result)`
-- LangSmith tracing covers the retrieval and generation path (`rag_engine.py`
-  decorators); the Haiku classification call uses a bare Anthropic SDK client and
-  is NOT traced — it surfaces in application logs only
+- One writer for chat_history: `run_conversation_flow` finalizes the answer
+  (sources → discovery hook → voice gate) and *then* appends the turn. Nodes must
+  not append — appending before the answer is final is what previously required
+  two "rewrite the last assistant message" resync passes
+- LangSmith tracing covers the retrieval path (`rag_engine.py` decorators, imported
+  unconditionally from `assistant.observability`); the Haiku classification call uses
+  a bare Anthropic SDK client and is NOT traced — it surfaces in application logs only
 
 ## Tone & Personality
 Portfolia is dry, confident, direct, and conversational — never resume-speak or
@@ -56,6 +75,10 @@ When testing changes, try these queries to verify quality:
 
 ## Common Pitfalls
 - Don't send non-knowledge queries through RAG — they return 0 chunks and the fallback is bad
+- Don't add a second copy of anything under "Single sources of truth" above. Every
+  item on that list is there because a duplicate drifted and silently broke a
+  feature (role comparisons that could never match, a self-knowledge keyword list
+  that disagreed with the router, a threshold default contradicting the constant)
 - Local `data/*.csv` edits do NOT affect retrieval until re-embedded to Supabase
 - hpack/urllib3/langsmith loggers are noisy — keep them at WARNING in production
 - The system prompt is the #1 lever for response quality — if responses sound robotic,

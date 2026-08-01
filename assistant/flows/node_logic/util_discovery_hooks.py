@@ -356,7 +356,7 @@ def _maybe_append_discovery_question(state: dict) -> dict:
 
     # If all three already present, nothing to do
     logger.debug(
-        "DIAG _maybe_append: ends_with_q=%s has_capture=%s has_reach_out=%s has_hook=%s tail=%r",
+        "_maybe_append: ends_with_q=%s has_capture=%s has_reach_out=%s has_hook=%s tail=%r",
         answer.endswith("?"), has_capture, has_reach_out, has_hook, answer_tail,
     )
     if (has_capture or has_reach_out) and has_hook:
