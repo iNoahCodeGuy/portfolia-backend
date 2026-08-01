@@ -298,7 +298,7 @@ class TestSelfKnowledgeChunkIsDerived:
     def test_hallucination_grounded_facts_track_the_real_values(self):
         """Grounded facts must match the constants, or true claims get flagged."""
         from assistant.flows.conversation_flow import PIPELINE_NODE_NAMES
-        from assistant.flows.node_logic.stage5_generation_nodes import (
+        from assistant.flows.node_logic.stage5_output_validation import (
             _prompt_grounded_facts,
         )
         from assistant.retrieval.retrieval_constants import (

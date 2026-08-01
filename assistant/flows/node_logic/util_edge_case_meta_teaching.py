@@ -17,6 +17,23 @@ from assistant.flows.node_logic.util_code_snippet_extractor import (
 
 logger = logging.getLogger(__name__)
 
+# Edge case -> the name of the function that detects it. One map; there
+# were two identical copies, one per consumer.
+_DETECTOR_NAMES = {
+    "off_topic": "_is_off_topic",
+    "empty_query": "_is_empty_or_whitespace",
+    "reformulation_loop": "_detect_reformulation_loop",
+    "conversation_loop": "_detect_conversation_loop",
+    "ambiguous_pronouns": "_has_ambiguous_pronouns",
+    "intent_drift": "_detect_intent_drift",
+    "rapid_fire": "_detect_rapid_fire",
+    "negative_query": "_is_negative_query",
+    "meta_question": "_is_meta_question",
+    "emoji_only": "_is_emoji_only",
+    "very_long_query": "_is_very_long_query",
+    "nonsensical_query": "_is_nonsensical_query",
+}
+
 
 def generate_meta_teaching_explanation(state: ConversationState) -> str:
     """Generate meta-teaching explanation for edge case detection.
@@ -101,20 +118,6 @@ def _build_meta_teaching_prompt(
     is_technical = role_mode in TECHNICAL_ROLE_MODES
 
     # Map edge case types to function names
-    function_map = {
-        "off_topic": "_is_off_topic",
-        "empty_query": "_is_empty_or_whitespace",
-        "reformulation_loop": "_detect_reformulation_loop",
-        "conversation_loop": "_detect_conversation_loop",
-        "ambiguous_pronouns": "_has_ambiguous_pronouns",
-        "intent_drift": "_detect_intent_drift",
-        "rapid_fire": "_detect_rapid_fire",
-        "negative_query": "_is_negative_query",
-        "meta_question": "_is_meta_question",
-        "emoji_only": "_is_emoji_only",
-        "very_long_query": "_is_very_long_query",
-        "nonsensical_query": "_is_nonsensical_query",
-    }
 
     # Build explanation descriptions
     explanations = {
@@ -243,32 +246,35 @@ def _get_code_snippet_for_edge_case(edge_case_type: str) -> str:
     Returns:
         Formatted code snippet string, or empty string if not found
     """
-    function_map = {
-        "off_topic": "_is_off_topic",
-        "empty_query": "_is_empty_or_whitespace",
-        "reformulation_loop": "_detect_reformulation_loop",
-        "conversation_loop": "_detect_conversation_loop",
-        "ambiguous_pronouns": "_has_ambiguous_pronouns",
-        "intent_drift": "_detect_intent_drift",
-        "rapid_fire": "_detect_rapid_fire",
-        "negative_query": "_is_negative_query",
-        "meta_question": "_is_meta_question",
-        "emoji_only": "_is_emoji_only",
-        "very_long_query": "_is_very_long_query",
-        "nonsensical_query": "_is_nonsensical_query",
-    }
 
-    function_name = function_map.get(edge_case_type)
-    if not function_name:
+    detector = _detector_for(edge_case_type)
+    if detector is None:
         return ""
 
-    file_path = "assistant/flows/node_logic/util_edge_case_detection.py"
-    code = extract_function_code(file_path, function_name)
+    try:
+        import inspect
+        code = inspect.getsource(detector)
+    except (OSError, TypeError):
+        logger.debug("Could not read source for %s", edge_case_type)
+        return ""
 
-    if code:
-        return format_code_for_display(code, "python")
+    return format_code_for_display(code, "python")
 
-    return ""
+
+def _detector_for(edge_case_type: str):
+    """Resolve an edge-case type to the function that detects it.
+
+    Resolved through the function object rather than a (file path, name)
+    pair: the old lookup hardcoded util_edge_case_detection.py, so moving a
+    detector to another module made the explanation silently render empty.
+    """
+    from assistant.flows.node_logic import util_edge_case_detection, util_reformulation
+
+    for module in (util_edge_case_detection, util_reformulation):
+        detector = getattr(module, _DETECTOR_NAMES.get(edge_case_type, ""), None)
+        if detector is not None:
+            return detector
+    return None
 
 
 def _get_fallback_explanation(

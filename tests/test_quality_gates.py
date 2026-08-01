@@ -10,7 +10,7 @@ from typing import Any, Dict
 import pytest
 
 from assistant.flows.node_logic.stage4_retrieval_nodes import validate_grounding
-from assistant.flows.node_logic.stage5_generation_nodes import (
+from assistant.flows.node_logic.stage5_output_validation import (
     _detect_verbatim_copying,
 )
 from assistant.flows.node_logic.stage5_quality_validation import (

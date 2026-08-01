@@ -9,7 +9,7 @@ from typing import Any, Dict
 
 import pytest
 
-from assistant.flows.node_logic.stage5_generation_nodes import (
+from assistant.flows.node_logic.stage5_output_validation import (
     _find_unsupported_claims,
     hallucination_check,
 )
