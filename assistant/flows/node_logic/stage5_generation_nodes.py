@@ -771,25 +771,6 @@ def generate_draft(state: ConversationState, rag_engine: RagEngine) -> Dict[str,
             logger.info("Reformulation handler found no relevant previous answer - proceeding with normal generation")
 
     # =========================================================================
-    # PRIORITY: Handle REPEATED QUERY (Fix 3 - is_repeated_query flag)
-    # If detect_repeated_query node set this flag, use reformulation handler
-    # =========================================================================
-    if state.get("is_repeated_query"):
-        from assistant.flows.node_logic.util_conversational_edge_case_handler import handle_reformulation_loop
-        logger.info("Repeated query detected via is_repeated_query flag - attempting clarification response")
-        result = handle_reformulation_loop(state)
-        if result.get("edge_case_handled", False):
-            logger.info("Repeated query handler successfully generated clarification")
-            return {
-                "draft_answer": result.get("draft_answer", ""),
-                "answer": result.get("answer", ""),
-                "edge_case_handled": True,
-                "is_repeated_query": True
-            }
-        else:
-            logger.info("Repeated query handler found no relevant previous answer - proceeding with normal generation")
-
-    # =========================================================================
     # PRIORITY: Handle ACTION REQUESTS (Fix 1 - resume/linkedin/github)
     # Short-circuit full generation for pure action requests
     # =========================================================================
@@ -987,6 +968,19 @@ def generate_draft(state: ConversationState, rag_engine: RagEngine) -> Dict[str,
         runtime_awareness_triggered = True
         logger.info("Runtime awareness: Performance metrics table triggered")
 
+    # Grounding questions — the measured cost/latency/grounding bullets.
+    # Every figure here comes from the self-report snapshot; when a metric
+    # is unmeasured the block says so rather than inventing a number.
+    elif any(kw in query_lower for kw in ["grounding rate", "how grounded", "hallucinate", "hallucination", "how do you know you're right"]):
+        bullets, source = content_blocks.cost_latency_grounded_block(_snapshot())
+        runtime_content_block = (
+            "**Cost · Latency · Grounding**\n"
+            + "\n".join(f"- {b}" for b in bullets)
+            + f"\n_Source: {source}_"
+        )
+        runtime_awareness_triggered = True
+        logger.info("Runtime awareness: cost/latency/grounding block triggered")
+
     # Code questions
     elif any(kw in query_lower for kw in ["show me code", "show code", "show me the code", "retrieval code", "how do you retrieve"]):
         runtime_content_block = content_blocks.code_example_retrieval_method()
@@ -1120,7 +1114,6 @@ def generate_draft(state: ConversationState, rag_engine: RagEngine) -> Dict[str,
             role=role,
             chat_history=chat_history,
             extra_instructions=instruction_suffix,
-            model_name=selected_model  # Pass selected model
         )
 
         logger.info(f"LLM response: {len(answer)} chars, {len(answer.split())} words")

@@ -294,7 +294,6 @@ class ConversationState(TypedDict, total=False):
     hm_capture_step: str
     """Current step in HM data capture: 'awaiting_hm_response', 'awaiting_hm_details', or None."""
 
-    hm_soft_offer_made: bool
     """True if the soft data capture offer has been made around message 10."""
 
     # --- Error Tracking (Graceful Degradation) ---

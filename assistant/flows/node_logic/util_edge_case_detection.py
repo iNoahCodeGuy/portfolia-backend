@@ -80,18 +80,6 @@ def detect_edge_cases(state: ConversationState) -> Dict[str, Any]:
         edge_cases["edge_case_type"] = "emoji_only"
         return edge_cases
 
-    # 7. Hypothetical query
-    if _is_hypothetical_query(query):
-        edge_cases["is_hypothetical_query"] = True
-        edge_cases["edge_case_type"] = "hypothetical_query"
-        return edge_cases
-
-    # 8. Temporal confusion
-    if _has_temporal_confusion(query):
-        edge_cases["has_temporal_confusion"] = True
-        edge_cases["edge_case_type"] = "temporal_confusion"
-        return edge_cases
-
     # 9. Meta-question about system
     if _is_meta_question(query):
         edge_cases["is_meta_question"] = True
@@ -137,13 +125,6 @@ def detect_edge_cases(state: ConversationState) -> Dict[str, Any]:
         edge_cases["edge_case_type"] = "intent_drift"
         edge_cases["previous_topic"] = _get_previous_topic(chat_history)
         edge_cases["current_topic"] = _get_current_topic(query)
-        return edge_cases
-
-    # 15. Contradictory information (most complex, check last)
-    retrieved_chunks = state.get("retrieved_chunks", [])
-    if _has_contradictory_information(query, chat_history, retrieved_chunks):
-        edge_cases["has_contradictory_information"] = True
-        edge_cases["edge_case_type"] = "contradictory_information"
         return edge_cases
 
     # No edge case detected
@@ -963,110 +944,6 @@ def _is_nonsensical_query(query: str) -> bool:
         ]
         for row in keyboard_rows:
             if lowered in row or row in lowered:
-                return True
-
-    return False
-
-
-def _is_hypothetical_query(query: str) -> bool:
-    """Detect hypothetical questions.
-
-    Detects queries asking "what if" scenarios that the knowledge base
-    cannot answer because it focuses on actual facts, not hypotheticals.
-
-    Args:
-        query: User's query text
-
-    Returns:
-        True if hypothetical query detected, False otherwise
-    """
-    hypothetical_patterns = [
-        r"what if",
-        r"imagine if",
-        r"suppose",
-        r"hypothetically",
-        r"if.*worked at",
-        r"if.*had",
-        r"if.*was",
-        r"if.*were",
-        r"would.*if",
-        r"could.*if"
-    ]
-
-    lowered = query.lower()
-    return any(re.search(pattern, lowered) for pattern in hypothetical_patterns)
-
-
-def _has_temporal_confusion(query: str) -> bool:
-    """Detect time-sensitive queries that might be outdated.
-
-    Detects queries asking about current status when the knowledge base
-    might have outdated information (e.g., "what's Noah doing now?").
-
-    Args:
-        query: User's query text
-
-    Returns:
-        True if temporal confusion detected, False otherwise
-    """
-    temporal_words = [
-        "now", "currently", "recently", "lately", "these days",
-        "right now", "at the moment", "presently", "today"
-    ]
-
-    lowered = query.lower()
-    return any(word in lowered for word in temporal_words)
-
-
-def _has_contradictory_information(query: str, chat_history: list, retrieved_chunks: list) -> bool:
-    """Detect if user statement contradicts KB facts.
-
-    This is a simplified implementation that checks for basic contradictions.
-    A full implementation would require:
-    - Named Entity Recognition (NER) to extract entities
-    - Fact extraction from retrieved chunks
-    - Semantic comparison of facts
-
-    For now, this does basic keyword matching for common contradictions.
-
-    Args:
-        query: User's query text
-        chat_history: Conversation history
-        retrieved_chunks: Retrieved knowledge base chunks
-
-    Returns:
-        True if contradiction detected, False otherwise
-    """
-    # This is a placeholder implementation - full NER/fact extraction would be needed
-    # for robust contradiction detection
-
-    if not retrieved_chunks:
-        return False
-
-    lowered = query.lower()
-
-    # Extract company names from query (simple pattern matching)
-    company_keywords = ["google", "microsoft", "apple", "amazon", "meta", "tesla", "netflix"]
-    query_companies = [c for c in company_keywords if c in lowered]
-
-    if not query_companies:
-        return False
-
-    # Check retrieved chunks for company mentions
-    chunk_text = " ".join([
-        chunk.get("content", "") if isinstance(chunk, dict) else str(chunk)
-        for chunk in retrieved_chunks[:3]  # Check top 3 chunks
-    ]).lower()
-
-    # If query mentions a company but chunks mention a different company, possible contradiction
-    chunk_companies = [c for c in company_keywords if c in chunk_text]
-
-    if query_companies and chunk_companies:
-        # Check if there's overlap - if no overlap, might be contradiction
-        if not set(query_companies) & set(chunk_companies):
-            # Additional check: ensure query is making a statement, not asking
-            statement_indicators = ["works at", "worked at", "is at", "was at", "employed at"]
-            if any(indicator in lowered for indicator in statement_indicators):
                 return True
 
     return False

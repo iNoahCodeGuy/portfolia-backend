@@ -59,14 +59,7 @@ class PgVectorRetriever:
         # With role filtering
         results = retriever.retrieve_for_role(
             query="Explain Noah's technical skills",
-            role="Hiring Manager (technical)",
-            top_k=3
-        )
-
-        # With logging (for production)
-        results = retriever.retrieve_and_log(
-            query="Tell me about Noah's AI projects",
-            message_id=123,
+            role="See what Noah has built",
             top_k=3
         )
     """
@@ -209,69 +202,6 @@ class PgVectorRetriever:
         except Exception as e:
             logger.error(f"pgvector retrieval failed: {e}")
             return []
-
-    def retrieve_and_log(
-        self,
-        query: str,
-        message_id: int,
-        top_k: int = 3,
-        threshold: Optional[float] = None
-    ) -> List[Dict[str, Any]]:
-        """Retrieve and log to analytics for evaluation.
-
-        This is the **production method** that should be used in the chat API.
-        It retrieves chunks AND logs the retrieval event for observability.
-
-        Args:
-            query: Search query text
-            message_id: ID from messages table (for linking)
-            top_k: Number of results
-            threshold: Optional threshold override
-
-        Returns:
-            List of retrieved chunks
-
-        Side effects:
-            - Inserts row into retrieval_logs table
-            - Enables evaluation metrics
-            - Tracks which chunks are useful
-
-        Why logging matters:
-        - **Evaluation**: Calculate precision/recall for RAG pipeline
-        - **A/B testing**: Compare different thresholds or models
-        - **Debugging**: See what context was used for bad responses
-        - **Analytics**: Identify most/least useful chunks
-        - **Compliance**: Audit trail for sensitive queries
-        """
-        chunks = self.retrieve(query, top_k, threshold)
-
-        if not chunks:
-            logger.warning(f"No chunks retrieved for message_id={message_id}")
-            return []
-
-        # Log retrieval event
-        try:
-            chunk_ids = [c['id'] for c in chunks]
-            scores = [c['similarity'] for c in chunks]
-
-            # Check if response is grounded (will be updated by response generator)
-            # For now, mark as True if similarity > 0.8 (high confidence)
-            grounded = any(score > 0.8 for score in scores)
-
-            supabase_analytics.log_retrieval(RetrievalLogData(
-                message_id=message_id,
-                topk_ids=chunk_ids,
-                scores=scores,
-                grounded=grounded
-            ))
-
-            logger.debug(f"Logged retrieval: message_id={message_id}, chunks={len(chunk_ids)}")
-
-        except Exception as e:
-            logger.error(f"Failed to log retrieval: {e}")
-            # Don't fail the request if logging fails
-
-        return chunks
 
     def retrieve_for_role(
         self,

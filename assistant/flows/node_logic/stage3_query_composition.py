@@ -4,6 +4,10 @@ from __future__ import annotations
 import logging
 
 from assistant.state.conversation_state import ConversationState
+from assistant.flows.node_logic.stage2_role_routing import (
+    ROLE_EXPLORER,
+    ROLE_SOFTWARE_DEVELOPER,
+)
 from assistant.observability.langsmith_tracer import create_custom_span
 
 logger = logging.getLogger(__name__)
@@ -58,43 +62,21 @@ def _correct_common_typos(query: str) -> str:
 
 
 def _expand_menu_selection(menu_choice: str, role_mode: str) -> str:
-    """Expand menu number to full retrieval query based on role.
+    """Expand a bare menu number into a retrieval-rich query.
 
-    Maps menu selections to rich queries that retrieve relevant content.
-    Different roles have different menu options, so we check role_mode first.
+    A user who replies with just "2" after the welcome gives the vector
+    search nothing to match on. These maps turn the number into the topic
+    the option stands for, per entry path.
 
     Args:
         menu_choice: The menu number (1, 2, 3, or 4)
-        role_mode: The user's role (hiring_manager_technical, etc.)
+        role_mode: The user's entry path (see stage2_role_routing.ROLE_MODES)
 
     Returns:
         Expanded query optimized for vector search retrieval
     """
 
-    # Technical Hiring Manager menu (from stage2_role_routing.py welcome message)
-    # 5 options matching the welcome message order
-    if role_mode == "hiring_manager_technical":
-        menu_map = {
-            "1": "LangGraph orchestration layer nodes states safeguards conversation flow pipeline stage routing",
-            "2": "full technology stack architecture frontend backend observability LangGraph Supabase deployment",
-            "3": "enterprise adaptation patterns large-scale deployment customization scalability reliability production",
-            "4": "data pipeline management embeddings vector storage pgvector chunking analytics ingestion metrics",
-            "5": "Noah technical background certifications GitHub projects engineering foundation skills career Tesla MMA"
-        }
-        return menu_map.get(menu_choice, menu_choice)
-
-    # Nontechnical Hiring Manager menu
-    elif role_mode == "hiring_manager_nontechnical":
-        menu_map = {
-            "1": "career progression achievements key accomplishments milestones growth",
-            "2": "business impact ROI value delivered results outcomes",
-            "3": "leadership teamwork collaboration communication soft skills",
-            "4": "resume download contact information availability"
-        }
-        return menu_map.get(menu_choice, menu_choice)
-
-    # Software Developer menu
-    elif role_mode == "software_developer":
+    if role_mode == ROLE_SOFTWARE_DEVELOPER:
         menu_map = {
             "1": "code architecture implementation technical decisions patterns",
             "2": "system design infrastructure deployment production engineering",
@@ -104,7 +86,7 @@ def _expand_menu_selection(menu_choice: str, role_mode: str) -> str:
         return menu_map.get(menu_choice, menu_choice)
 
     # Explorer menu
-    elif role_mode == "explorer":
+    elif role_mode == ROLE_EXPLORER:
         menu_map = {
             "1": "career stories professional journey highlights interesting projects",
             "2": "technical projects how they work architecture overview",
@@ -187,7 +169,7 @@ def compose_query(state: ConversationState) -> ConversationState:
         chat_history = state.get("chat_history", [])
         if chat_history and len(chat_history) >= 2:
             # Import pattern analysis (avoid circular import)
-            from assistant.flows.node_logic.stage6_formatting_nodes import _analyze_conversation_flow
+            from assistant.flows.node_logic.util_followups import _analyze_conversation_flow
 
             flow_analysis = _analyze_conversation_flow(chat_history, session_memory)
             detected_pattern = flow_analysis.get("pattern")

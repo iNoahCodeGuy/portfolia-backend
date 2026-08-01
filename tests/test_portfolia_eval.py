@@ -20,7 +20,7 @@ from openai import OpenAI
 # Add parent directory to path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from assistant.flows.node_logic.stage1_intent_router import classify_intent
+from assistant.flows.node_logic.stage1_intent_router import classify_message_intent
 from assistant.flows.conversation_flow import run_conversation_flow
 from assistant.core.rag_engine import RagEngine
 from assistant.state.conversation_state import ConversationState
@@ -90,7 +90,7 @@ def test_intent_classification():
         )
 
         # Call intent classifier
-        result_state = classify_intent(state)
+        result_state = classify_message_intent(state)
         actual_intent = result_state.get("message_intent")
 
         # Special case: asdfghjkl could be either small_talk or off_topic

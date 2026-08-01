@@ -37,23 +37,9 @@ def extract_entities(state: ConversationState) -> ConversationState:
         query_type = state.get("query_type")
         role_mode = state.get("role_mode", "")
 
-        # DEBUG: Log incoming state
-        logger.info(f"🔍 Entity extraction START: menu_choice={menu_choice}, query_type={query_type}, role_mode={role_mode}")
-
         if menu_choice and query_type == "menu_selection":
             entities["menu_selection"] = menu_choice
-            # Add context about what the menu option means
-            if role_mode == "hiring_manager_technical":
-                menu_context_map = {
-                    "1": "full_tech_stack",
-                    "2": "orchestration_layer",
-                    "3": "enterprise_adaptation",
-                    "4": "technical_background"
-                }
-                entities["menu_context"] = menu_context_map.get(menu_choice, "unknown")
-            logger.info(f"✅ Extracted menu entity: selection={menu_choice}, context={entities.get('menu_context')}")
-        else:
-            logger.warning(f"⚠️ Menu extraction SKIPPED: menu_choice={menu_choice}, query_type={query_type}")
+            logger.debug(f"Extracted menu entity: selection={menu_choice}")
 
         # Update job details using existing resume distribution helpers
         extract_job_details_from_query(state)

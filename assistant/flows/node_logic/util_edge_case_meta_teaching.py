@@ -110,9 +110,6 @@ def _build_meta_teaching_prompt(
         "emoji_only": "_is_emoji_only",
         "very_long_query": "_is_very_long_query",
         "nonsensical_query": "_is_nonsensical_query",
-        "hypothetical_query": "_is_hypothetical_query",
-        "temporal_confusion": "_has_temporal_confusion",
-        "contradictory_information": "_has_contradictory_information"
     }
 
     # Build explanation descriptions
@@ -203,27 +200,7 @@ I detect nonsensical queries by checking for:
 3. Suspiciously long "words" (random character strings)
 4. Keyboard mashing patterns (adjacent keys)
 
-This helps me identify when users are testing the system or accidentally sent gibberish. When I detect this, I ask for clarification.""",
-
-        "hypothetical_query": f"""You asked: "{user_query}"
-
-I detect hypothetical questions by checking for patterns like "what if", "imagine if", "suppose", "if [person] worked at [company]", etc.
-
-My knowledge base focuses on actual facts and experience, not hypothetical scenarios. When I detect this, I acknowledge the hypothetical nature and redirect to what I CAN share about real experience.""",
-
-        "temporal_confusion": f"""You asked: "{user_query}"
-
-I detect temporal confusion by checking for time-sensitive words like "now", "currently", "recently", "lately", "these days", "right now".
-
-When retrieval grounds an answer, I answer from the knowledge base. When it can't ground a time-sensitive question, I say plainly that my information is only as current as the last knowledge base update.""",
-
-        "contradictory_information": f"""You said: "{user_query}"
-
-I detect contradictions by comparing statements in your query with facts in my retrieved knowledge base chunks. This is a simplified implementation that checks for:
-- Company name mismatches (e.g., you say "Google" but KB says "Tesla")
-- Statement patterns (e.g., "works at", "was at") that make factual claims
-
-A full implementation would use Named Entity Recognition (NER) and semantic fact comparison. When I detect a potential contradiction, I acknowledge it and ask for clarification."""
+This helps me identify when users are testing the system or accidentally sent gibberish. When I detect this, I ask for clarification."""
     }
 
     explanation_text = explanations.get(edge_case_type, f"I detected a {edge_case_type} edge case in your query: '{user_query}'")
@@ -275,9 +252,6 @@ def _get_code_snippet_for_edge_case(edge_case_type: str) -> str:
         "emoji_only": "_is_emoji_only",
         "very_long_query": "_is_very_long_query",
         "nonsensical_query": "_is_nonsensical_query",
-        "hypothetical_query": "_is_hypothetical_query",
-        "temporal_confusion": "_has_temporal_confusion",
-        "contradictory_information": "_has_contradictory_information"
     }
 
     function_name = function_map.get(edge_case_type)

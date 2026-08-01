@@ -103,7 +103,6 @@ def initialize_conversation_state(state: ConversationState) -> ConversationState
         state.setdefault("questions_asked_about_visitor", 0)
         state.setdefault("buying_signals_count", 0)
         state.setdefault("hm_capture_step", None)
-        state.setdefault("hm_soft_offer_made", False)
 
         # CRITICAL: Clear volatile per-turn fields from previous turns.
         # These must be re-computed each turn. Without this, flags like

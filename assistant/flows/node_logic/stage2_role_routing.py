@@ -21,6 +21,29 @@ from assistant.retrieval.retrieval_constants import (
 logger = logging.getLogger(__name__)
 
 # ============================================================================
+# Role-mode vocabulary — the ONLY values state["role_mode"] can hold.
+# Every consumer compares against these constants, never against a literal:
+# the previous free-string comparisons silently died when the visitor-type
+# system was removed and the vocabulary changed underneath them.
+# ============================================================================
+ROLE_EXPLORER = "explorer"
+ROLE_SOFTWARE_DEVELOPER = "software_developer"
+ROLE_ENTERPRISE_AI = "enterprise_ai"
+ROLE_CASUAL = "casual"
+ROLE_CONFESSION = "confession"
+
+ROLE_MODES = frozenset({
+    ROLE_EXPLORER,
+    ROLE_SOFTWARE_DEVELOPER,
+    ROLE_ENTERPRISE_AI,
+    ROLE_CASUAL,
+    ROLE_CONFESSION,
+})
+
+# Modes that expect engineering depth by default.
+TECHNICAL_ROLE_MODES = frozenset({ROLE_SOFTWARE_DEVELOPER, ROLE_ENTERPRISE_AI})
+
+# ============================================================================
 # Welcome Messages (one per button option)
 # ============================================================================
 
@@ -233,49 +256,3 @@ def classify_role_mode(state: ConversationState) -> ConversationState:
 # ============================================================================
 # Repeated Query Detection (unchanged — unrelated to role routing)
 # ============================================================================
-
-def detect_repeated_query(state: ConversationState) -> ConversationState:
-    """Detect if user asked the same question in recent turns."""
-    with create_custom_span(
-        name="detect_repeated_query",
-        inputs={"query": state.get("query", "")[:100]}
-    ):
-        query = state.get("query", "").lower().strip()
-        chat_history = state.get("chat_history", [])
-
-        if not query or len(query) < 5:
-            return state
-
-        recent_user_queries = []
-        for msg in chat_history[-4:]:
-            if isinstance(msg, dict):
-                msg_type = msg.get("type") or msg.get("role", "")
-                content = msg.get("content", "").lower().strip()
-            elif hasattr(msg, "type"):
-                msg_type = msg.type
-                content = getattr(msg, "content", "").lower().strip()
-            else:
-                continue
-
-            if msg_type in ["human", "user"]:
-                recent_user_queries.append(content)
-
-        if recent_user_queries:
-            for prev_query in recent_user_queries:
-                if query == prev_query:
-                    state["is_repeated_query"] = True
-                    state["repeated_query_count"] = 2
-                    logger.info(f"Detected repeated query (exact match): '{query[:50]}...'")
-                    return state
-
-                query_words = set(query.split())
-                prev_words = set(prev_query.split())
-                if query_words and prev_words:
-                    overlap = len(query_words & prev_words) / max(len(query_words), len(prev_words))
-                    if overlap > 0.9:
-                        state["is_repeated_query"] = True
-                        state["repeated_query_count"] = 2
-                        logger.info(f"Detected repeated query (90% overlap): '{query[:50]}...'")
-                        return state
-
-        return state

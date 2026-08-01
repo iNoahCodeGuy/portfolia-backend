@@ -13,7 +13,7 @@ Design Principles:
 - Clear categories: Explicit intent types make routing decisions transparent
 
 The capture state machines (crush confession, contact/lead capture) live in
-assistant/flows/capture/ and are re-exported here for compatibility.
+assistant/flows/capture/ — import them from there, not through this module.
 classify_message_intent() itself is a short dispatcher over ordered _check_* helpers;
 each helper returns the handled state (early exit) or None (fall through).
 """
@@ -26,41 +26,22 @@ import os
 
 from assistant.state.conversation_state import ConversationState
 
-# ── Capture-flow API (moved to assistant/flows/capture in the stage1 split) ──
-# Re-exported from this module for compatibility: conversation_nodes.py,
-# stage2_role_routing.py, and the tests all import these names from here.
-from assistant.flows.capture.constants import (  # noqa: F401
-    _BUYING_SIGNAL_PATTERNS,
-    _CAPTURE_QUESTION_FRAGMENTS,
-    _CAPTURE_TRIGGER_FORM_PROMPT,
-    _CONTACT_FORM_DETAILS_MARKER,
-    _CONTACT_FORM_MARKER,
+# ── Capture-flow API (assistant/flows/capture) ───────────────────────────
+# Only what this module's own routing logic calls. Other modules import the
+# capture package directly rather than forwarding through here.
+from assistant.flows.capture.constants import (
     _CONTACT_FORM_PROMPT,
     _CONTACT_FORM_RE,
-    _CRUSH_COMPLETE_MARKERS,
-    _CRUSH_FORM_MARKER,
-    _CRUSH_FORM_PROMPT,
-    _HM_CAPTURE_COMPLETE_MARKERS,
-    _HM_CAPTURE_DETAILS_MARKER,
-    _HM_CAPTURE_MARKER,
-    _HM_SOFT_OFFER_MARKER,
-    _VISITOR_QUESTION_PATTERNS,
     _compute_buying_signals,
     _compute_message_count,
     _compute_questions_asked_about_visitor,
 )
-from assistant.flows.capture.crush_flow import (  # noqa: F401
+from assistant.flows.capture.crush_flow import (
     _detect_crush_flow_from_history,
-    _is_anonymous_choice,
-    _is_cancel_choice,
-    _is_reveal_choice,
-    _looks_like_contact_info,
-    _parse_crush_form,
-    _parse_name_and_message,
     handle_crush_confession,
     handle_crush_flow_continuation,
 )
-from assistant.flows.capture.lead_capture import (  # noqa: F401
+from assistant.flows.capture.lead_capture import (
     _detect_hm_capture_flow_from_history,
     _is_capture_question_response,
     _is_connect_intent,
@@ -68,10 +49,7 @@ from assistant.flows.capture.lead_capture import (  # noqa: F401
     _save_recruiter_lead,
     handle_hm_capture_continuation,
 )
-from assistant.flows.capture.notifications import (  # noqa: F401
-    _send_crush_notifications,
-    _send_hm_lead_notifications,
-)
+from assistant.flows.capture.notifications import _send_hm_lead_notifications
 
 logger = logging.getLogger(__name__)
 
@@ -254,19 +232,9 @@ def _update_engagement_counters(state: ConversationState) -> None:
     state["questions_asked_about_visitor"] = _compute_questions_asked_about_visitor(chat_history)
     state["buying_signals_count"] = _compute_buying_signals(chat_with_current)
 
-    # Detect soft offer from history (for reach-out offer dedup)
-    if not state.get("hm_soft_offer_made"):
-        for msg in chat_history:
-            content = ""
-            if isinstance(msg, dict):
-                role = msg.get("role") or msg.get("type", "")
-                content = msg.get("content", "")
-            elif hasattr(msg, "content"):
-                role = getattr(msg, "type", "") or getattr(msg, "role", "")
-                content = getattr(msg, "content", "")
-            if role in ("assistant", "ai") and _HM_SOFT_OFFER_MARKER in content:
-                state["hm_soft_offer_made"] = True
-                break
+    # Reach-out offer dedup and decline counting live in
+    # util_discovery_hooks._should_include_reach_out, which owns the offer
+    # text and therefore the only strings that can be matched reliably.
 
 
 def _check_traffic_source(state: ConversationState, query: str) -> ConversationState | None:
@@ -899,7 +867,7 @@ def _maybe_trigger_capture_offer(state: ConversationState, query: str) -> Conver
     if (_is_connect_intent(query)
             and not state.get("hm_capture_step")
             and msg_count >= 2):
-        state["answer"] = _CAPTURE_TRIGGER_FORM_PROMPT
+        state["answer"] = _CONTACT_FORM_PROMPT
         state["hm_capture_step"] = "awaiting_hm_details"
         state["pipeline_halt"] = True
         state["skip_rag"] = True
@@ -919,14 +887,6 @@ def _maybe_trigger_capture_offer(state: ConversationState, query: str) -> Conver
         state["skip_rag"] = True
         logger.info("Contact form presented: user responded to capture question with intent")
         return state
-
-    # Soft offer at message 5+ for any visitor with no buying signal
-    if (msg_count >= 5
-            and buying == 0
-            and not state.get("hm_soft_offer_made")
-            and not state.get("hm_capture_step")):
-        state["hm_soft_offer_made"] = True
-        logger.info("Soft offer flagged for injection at message %d", msg_count)
 
     return None
 
@@ -1120,10 +1080,3 @@ def handle_non_knowledge_intent(state: ConversationState, rag_engine: Any) -> Co
 
     # Fallback
     return state
-
-
-# Back-compat alias: this node was historically exported as classify_intent,
-# colliding with stage2's classify_intent and making the pipeline's node
-# names ambiguous. The function now carries its true name; existing imports
-# of the old name keep working via this alias.
-classify_intent = classify_message_intent

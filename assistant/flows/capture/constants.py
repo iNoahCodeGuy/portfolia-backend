@@ -18,7 +18,7 @@ import re
 # Used to reconstruct crush flow state from chat_history when state fields
 # don't persist across API calls (serverless/stateless architecture).
 _CRUSH_FORM_MARKER = "Message for Noah:"
-_CRUSH_COMPLETE_MARKERS = ["Message sent", "Say less", "Noah knows"]
+_CRUSH_COMPLETE_MARKERS = ["Say less", "Noah knows"]
 
 # Pattern to detect contact form submissions in chat history.
 # Used to filter them out of Haiku's classification context.
@@ -26,18 +26,15 @@ _CONTACT_FORM_RE = re.compile(
     r"Name:.*(?:Number:|Email:|Company:)", re.DOTALL | re.IGNORECASE
 )
 
-# ── Hiring manager data capture markers ──────────────────────────────────
-_HM_CAPTURE_MARKER = "Would you like me to pass your info along to Noah?"
-_HM_CAPTURE_DETAILS_MARKER = "fill this out so we can best assist you"
-_HM_CAPTURE_COMPLETE_MARKERS = ["I'll make sure Noah sees this", "Info passed along"]
-_HM_SOFT_OFFER_MARKER = "just let me know and I'll set it up"
-
-# ── Contact form markers ─────────────────────────────────────────────────
+# ── Contact/lead capture markers ─────────────────────────────────────────
 # FRONTEND SPEC: When capture triggers, the web UI should render Name/Number/Email/Company/Additional
 # as interactive form fields below Portfolia's message, not as plain text in the chat bubble.
 # Terminal client uses plain text as fallback.
+#
+# Matched case-insensitively: one producer emits "…reach out. Fill this out…"
+# (capital F after the period) while the marker is lowercase.
 _CONTACT_FORM_MARKER = "fill this out so we can best assist you"
-_CONTACT_FORM_DETAILS_MARKER = "Name:\nNumber:\nEmail:\nCompany:\nHow did you find this website?:\nAdditional information:"
+_CONTACT_FORM_COMPLETE_MARKERS = ["I'll make sure Noah sees this"]
 
 # Phrases in last assistant message that indicate a capture question was asked
 _CAPTURE_QUESTION_FRAGMENTS = [
@@ -64,15 +61,10 @@ _CRUSH_FORM_PROMPT = (
     "Want to stay anonymous? Just leave contact info blank."
 )
 
-# Contact form (embeds _CONTACT_FORM_MARKER / _HM_CAPTURE_DETAILS_MARKER).
+# Contact form (embeds _CONTACT_FORM_MARKER). One template for every path
+# that offers a reach-out: the direct request, the capture trigger, and the
+# lead-capture continuation all present the same form.
 _CONTACT_FORM_PROMPT = (
-    "I can have Noah reach out — fill this out so we can best assist you:\n\n"
-    "Name:\nNumber:\nEmail:\nCompany:\nHow did you find this website?:\nAdditional information:"
-    "\n\nOnce you submit, I can walk you through the rest of Noah's projects."
-)
-
-# Contact form variant used by the universal data-capture trigger.
-_CAPTURE_TRIGGER_FORM_PROMPT = (
     "I can have Noah reach out. Fill this out so we can best assist you:\n\n"
     "Name:\n"
     "Number:\n"
@@ -166,17 +158,9 @@ def _compute_buying_signals(chat_history: list) -> int:
     return len(signals)
 
 
-# ── Un-underscored aliases for external importers ────────────────────────
-CRUSH_FORM_MARKER = _CRUSH_FORM_MARKER
-CRUSH_COMPLETE_MARKERS = _CRUSH_COMPLETE_MARKERS
-CONTACT_FORM_RE = _CONTACT_FORM_RE
-HM_CAPTURE_MARKER = _HM_CAPTURE_MARKER
-HM_CAPTURE_DETAILS_MARKER = _HM_CAPTURE_DETAILS_MARKER
-HM_CAPTURE_COMPLETE_MARKERS = _HM_CAPTURE_COMPLETE_MARKERS
-HM_SOFT_OFFER_MARKER = _HM_SOFT_OFFER_MARKER
-CONTACT_FORM_MARKER = _CONTACT_FORM_MARKER
-CONTACT_FORM_DETAILS_MARKER = _CONTACT_FORM_DETAILS_MARKER
-CAPTURE_QUESTION_FRAGMENTS = _CAPTURE_QUESTION_FRAGMENTS
-CRUSH_FORM_PROMPT = _CRUSH_FORM_PROMPT
-CONTACT_FORM_PROMPT = _CONTACT_FORM_PROMPT
-CAPTURE_TRIGGER_FORM_PROMPT = _CAPTURE_TRIGGER_FORM_PROMPT
+# ── Producer/detector contract ───────────────────────────────────────────
+# Every form template must embed the marker its detector scans for, or the
+# flow becomes unrecoverable from chat_history. Asserted at import time so a
+# drifting edit fails the test suite instead of silently breaking the flow.
+assert _CRUSH_FORM_MARKER in _CRUSH_FORM_PROMPT, "crush form must embed its marker"
+assert _CONTACT_FORM_MARKER in _CONTACT_FORM_PROMPT.lower(), "contact form must embed its marker"

@@ -594,29 +594,9 @@ def classify_intent(state: ConversationState) -> Dict[str, Any]:
         update["code_display_requested"] = True
         update["query_type"] = "technical"
 
-    # PROACTIVE code detection - when code would clarify the answer for technical roles
-    # Per PROJECT_REFERENCE_OVERVIEW: "proactively displays code snippets when they clarify concepts"
-    # Per DATA_COLLECTION_AND_SCHEMA_REFERENCE: "If user is technical and seems unsure → proactively show code"
-    proactive_code_topics = [
-        # Implementation questions (even without "show me")
-        "implement", "build", "create", "develop", "write",
-        # Architecture/design questions that benefit from code
-        "rag pipeline", "vector search", "retrieval", "embedding", "orchestration",
-        "langgraph", "conversation flow", "node", "pipeline",
-        # Technical concepts best shown with code
-        "api route", "endpoint", "function", "class", "method",
-        "pgvector", "supabase query", "database", "migration",
-        "prompt engineering", "llm call", "generation",
-        # Patterns that need examples
-        "pattern", "approach", "technique", "strategy"
-    ]
-
-    # Only proactively show code for technical roles
-    if role in ["Software Developer", "Hiring Manager (technical)"]:
-        if any(topic in lowered for topic in proactive_code_topics):
-            update["code_would_help"] = True
-            update["query_type"] = "technical"
-            logger.info(f"Proactive code detection: query '{query}' would benefit from code examples")
+    # Proactive code detection was removed with the role-based pipeline: it
+    # gated on role values state["role"] can no longer hold, and the flag it
+    # set (code_would_help) had no consumer.
 
     # Import/stack explanation triggers (why did you choose X?)
     import_keywords = [

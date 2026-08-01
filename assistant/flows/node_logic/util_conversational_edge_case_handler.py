@@ -170,12 +170,6 @@ Redirect the user naturally. Do NOT use bold text, bullet points, or numbered li
         "very_long_query": f"""User sent a very long query ({state.get('query_length', 0)} characters). This might be multiple questions combined, or they might need help breaking it down.""",
 
         "nonsensical_query": """User sent a query that appears to be gibberish, random characters, or obvious testing (like "asdf", "test", etc.). They might be testing the system or accidentally sent something.""",
-
-        "hypothetical_query": """User asked a hypothetical question (e.g., "what if Noah worked at Google?"). Your knowledge base focuses on actual facts and experience, not hypothetical scenarios.""",
-
-        "temporal_confusion": """User asked about current status (using words like "now", "currently", "recently"). Your knowledge base might have information that's not up-to-date, so you should acknowledge this.""",
-
-        "contradictory_information": """User made a statement that contradicts information in your knowledge base. You should acknowledge the discrepancy and clarify what you have in your knowledge base."""
     }
 
     edge_case_description = edge_case_descriptions.get(edge_case_type, "An edge case was detected.")
@@ -412,21 +406,6 @@ _FALLBACK_RESPONSES = {
         "That one didn't parse. I can talk about Noah's background, his technical "
         "projects, or my own architecture."
     ),
-
-    "hypothetical_query": (
-        "I don't speculate. I can tell you what Noah has actually built and where "
-        "he's actually worked."
-    ),
-
-    "temporal_confusion": (
-        "My information is only as current as the last knowledge base update. "
-        "Tell me what you're after and I'll share what I have."
-    ),
-
-    "contradictory_information": (
-        "That doesn't match what I have. Tell me which part you mean and I'll "
-        "give you what's in my knowledge base."
-    )
 }
 
 

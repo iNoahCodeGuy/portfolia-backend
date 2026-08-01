@@ -56,9 +56,7 @@ def _state(query: str, chat_history=None) -> Dict[str, Any]:
 
 
 def _classify(state: Dict[str, Any]) -> Dict[str, Any]:
-    # stage1.classify_intent is re-exported by the node hub as
-    # classify_message_intent — this is the node the pipeline runs.
-    result = stage1.classify_intent(state)
+    result = stage1.classify_message_intent(state)
     state.update(result or {})
     return state
 

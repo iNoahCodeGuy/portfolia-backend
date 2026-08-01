@@ -527,19 +527,6 @@ def retrieve_chunks(state: ConversationState, rag_engine: RagEngine, top_k: int 
     return state
 
 
-def re_rank_and_dedup(state: ConversationState) -> ConversationState:
-    """DEPRECATED: No-op for backward compatibility.
-
-    Logic merged into retrieve_chunks() for streamlined single-pass retrieval.
-    This function now does nothing since MMR diversification happens automatically
-    during chunk retrieval.
-
-    Kept for import compatibility only. New code should rely on retrieve_chunks()
-    to handle both search and deduplication.
-    """
-    return state
-
-
 def validate_grounding(
     state: ConversationState, threshold: float = GROUNDING_GATE_THRESHOLD
 ) -> ConversationState:
@@ -604,67 +591,6 @@ def validate_grounding(
         )
     else:
         state["clarification_needed"] = False
-
-    return state
-
-
-def validate_retrieval_relevance(state: ConversationState) -> ConversationState:
-    """Check if retrieved chunks match query intent keywords.
-
-    Quality gate that detects when retrieval results don't match the query intent.
-    This helps identify cases where the query was misunderstood or retrieval
-    failed to find relevant content.
-
-    Performance: <1ms (keyword matching only)
-
-    Design Principles:
-    - Defensibility: Early detection of retrieval mismatches
-    - Observability: Logs when chunks don't match intent
-    - SRP: Only validates retrieval relevance, doesn't modify chunks
-
-    Args:
-        state: ConversationState with query and retrieved_chunks
-
-    Returns:
-        Updated state with retrieval_quality_warning if chunks don't match intent
-
-    Example:
-        >>> state = {"query": "customer support", "retrieved_chunks": [...]}
-        >>> validate_retrieval_relevance(state)
-        >>> state.get("retrieval_quality_warning")
-        "chunks_dont_match_intent"
-    """
-    query = state.get("query", "").lower()
-    chunks = state.get("retrieved_chunks", [])
-
-    if not query or not chunks:
-        return state
-
-    # Extract intent keywords (words > 3 chars, excluding common words)
-    common_words = {"what", "how", "when", "where", "why", "who", "this", "that", "with", "from", "have", "does"}
-    intent_keywords = [
-        w for w in query.split()
-        if len(w) > 3 and w not in common_words
-    ]
-
-    if not intent_keywords:
-        # Query too short to extract intent
-        return state
-
-    # Check if any chunk contains intent keywords
-    relevant_chunks = 0
-    for chunk in chunks:
-        content = chunk.get("content", "").lower() if isinstance(chunk, dict) else str(chunk).lower()
-        if any(keyword in content for keyword in intent_keywords):
-            relevant_chunks += 1
-
-    # If NO chunks match intent, flag as quality issue
-    if relevant_chunks == 0:
-        state["retrieval_quality_warning"] = "chunks_dont_match_intent"
-        logger.warning(
-            f"No chunks match query intent. Query: {query[:50]}, "
-            f"Intent keywords: {intent_keywords[:5]}"
-        )
 
     return state
 
@@ -937,12 +863,8 @@ def handle_grounding_gap(state: ConversationState) -> ConversationState:
     # Some edge cases describe the QUERY's shape, not the system's ability to
     # answer it. When retrieval grounds an answer anyway, the grounded answer
     # wins: weakness questions get the honest KB answer (persona spec;
-    # career_kb.csv carries the entry, retrievable once re-embedded), and
-    # "what's Noah working on now?" gets the KB answer instead of a staleness
-    # deflection. Deliberately NOT extended to hypothetical_query — a grounded
-    # match for "what if Noah worked at Google" is coincidental retrieval, and
-    # deflecting hypotheticals is correct regardless of similarity score.
-    _grounded_answer_wins = ("negative_query", "temporal_confusion")
+    # career_kb.csv carries the entry).
+    _grounded_answer_wins = ("negative_query",)
     if (
         state.get("edge_case_type") in _grounded_answer_wins
         and state.get("grounding_status") == "ok"

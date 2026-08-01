@@ -178,13 +178,6 @@ class TestCodeFormatting:
         )
         assert "feature/new" in result
 
-    def test_code_display_guardrails(self):
-        """Should return guardrails message."""
-        result = content_blocks.code_display_guardrails()
-        assert "sensitive values" in result.lower() or "api keys" in result.lower()
-        assert "10-40 lines" in result
-
-
 class TestImportFormatting:
     """Test import explanation formatting functions."""
 

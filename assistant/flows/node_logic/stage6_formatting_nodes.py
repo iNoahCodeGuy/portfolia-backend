@@ -1,25 +1,19 @@
-"""Formatting pipeline nodes - structured answer layout with toggles and enrichments.
+"""Formatting pipeline nodes - final answer assembly and voice enforcement.
 
 This module handles the final presentation layer:
-1. format_answer → Structures draft into headings, bullets, toggles, and action blocks
-2. Helper functions → Split sources, summarize, build followup suggestions
+1. format_answer → cleans the draft (citations, menus, voice rules) and
+   weaves in planned action content (links, code, analytics, fun facts)
+2. Helper functions → source splitting, action-request formatting
 
 Design Principles:
 - SRP: Only handles presentation, doesn't generate content or retrieve
-- Role awareness: Different layouts for technical vs nontechnical audiences
-- Depth control: Expandable sections based on user's depth preference
-- Action integration: Weaves planned actions (analytics, code, resume) into layout
+- Action integration: Renders pending_actions planned in stage 6
+- Observability: Logs failures gracefully without crashing pipeline
 
 Performance Characteristics:
-- format_answer: ~50-150ms (depends on action count and live API calls)
-- Helper functions: <1ms each (simple string manipulation)
-
-Layout Strategy:
-- Always: Teaching Takeaways (summary bullets) + Full Walkthrough (toggle)
-- Conditional: Live analytics, metrics, diagrams, code, fun facts, resume links
-- Always: Sources (toggle) + Where next? (followup prompts)
-
-See: docs/context/DATA_COLLECTION_AND_SCHEMA_REFERENCE.md for presentation rules
+- Baseline: ~20ms (string manipulation only)
+- With live analytics: ~300ms (API call)
+- With code retrieval: ~150ms (code index search)
 """
 
 import re
@@ -52,18 +46,7 @@ from assistant.flows.node_logic.util_links import (
     GITHUB_URL,
 )
 from assistant.flows.node_logic.util_followups import (
-    CONVERSATION_ARCS,
-    MAIN_PILLARS,
-    _analyze_conversation_flow,
-    _build_followups,
-    _build_subcategory_followups,
     _extract_current_topic_from_query,
-    _generate_synthesis_response,
-    _get_depth_options_for_pillar,
-    _get_explored_pillars,
-    _get_unexplored_pillars,
-    _predict_next_topics,
-    _should_offer_synthesis,
 )
 
 
@@ -84,177 +67,6 @@ def _extract_content_from_message(msg) -> str:
         return getattr(msg, "content", "")
     else:
         return str(msg)
-
-
-def _retry_generation_if_insufficient(state: ConversationState, rag_engine: RagEngine) -> str:
-    """Retry generation with reinforced instructions if answer has quality issues.
-
-    Enhanced to handle:
-    1. Original menu option 1 quality checks (comprehensive coverage)
-    2. Answer quality warnings (relevance, novelty)
-    3. Conversation guidance needs (stuck patterns, progression)
-
-    Args:
-        state: Conversation state with draft_answer and quality warnings
-        rag_engine: RAG engine for LLM access
-
-    Returns:
-        Enhanced answer (or original if retry fails)
-    """
-    generation_quality_warning = state.get("generation_quality_warning")
-    answer_quality_warning = state.get("answer_quality_warning")
-    guidance_needed = state.get("conversation_guidance_needed", [])
-
-    # Check if ANY quality issue exists
-    has_quality_issue = (generation_quality_warning or
-                        answer_quality_warning or
-                        guidance_needed)
-
-    if not has_quality_issue:
-        # No quality issues - return draft as-is
-        draft = state.get("draft_answer")
-        return _extract_content_from_message(draft) if draft else ""
-
-    # Determine which type of retry is needed
-    original_answer = _extract_content_from_message(state.get("draft_answer", ""))
-    retrieved_chunks = state.get("retrieved_chunks", [])
-
-    # CASE 1: Original menu option 1 quality check
-    if (generation_quality_warning and
-        state.get("query_type") == "menu_selection" and
-        state.get("menu_choice") == "1" and
-        state.get("role_mode") == "hiring_manager_technical"):
-
-        logger.info(f"🔄 Retrying generation due to menu quality issue: {generation_quality_warning}")
-
-        retry_instructions = (
-            "RETRY ATTEMPT - Previous response failed quality check.\n\n"
-            f"Issue detected: {generation_quality_warning}\n\n"
-            "YOU MUST include ALL 5 layers with these EXACT headings:\n"
-            "**Frontend Layer:**\n"
-            "**Backend/Orchestration Layer:**\n"
-            "**Data Layer:**\n"
-            "**Observability Layer:**\n"
-            "**Deployment Layer:**\n\n"
-            "Each layer needs 2-3 complete sentences. Total target: 300-350 words.\n"
-            "DO NOT skip any layer. DO NOT copy verbatim from context."
-        )
-
-    # CASE 2: Answer quality warning (relevance or novelty)
-    elif answer_quality_warning:
-        logger.info(f"🔄 Retrying generation due to answer quality issue: {answer_quality_warning}")
-
-        retry_instructions = "RETRY ATTEMPT - Previous answer had quality issues.\n\n"
-
-        if "answer_relevance_low" in answer_quality_warning:
-            # Answer didn't address query properly
-            query = state.get("query", "")
-            retry_instructions += f"""
-CRITICAL: Previous answer was not relevant to the query.
-
-Query: "{query}"
-
-Your answer MUST:
-1. Directly address the query's key terms
-2. Use specific examples from the retrieved context
-3. Stay focused on what the user asked about
-
-DO NOT go off on tangents or repeat previous responses.
-"""
-
-        if "answer_too_similar" in answer_quality_warning:
-            # Answer was too similar to previous response
-            retry_instructions += """
-CRITICAL: Previous answer was too similar to an earlier response.
-
-Your answer MUST:
-1. Take a DIFFERENT angle or perspective
-2. Include NEW information not mentioned before
-3. Provide fresh examples or details
-
-DO NOT repeat what you've already said.
-"""
-
-    # CASE 3: Conversation guidance needed
-    elif guidance_needed:
-        logger.info(f"🔄 Retrying generation with conversation guidance: {guidance_needed}")
-
-        retry_instructions = "RETRY ATTEMPT - Conversation guidance needed.\n\n"
-
-        if "stuck_need_redirection" in guidance_needed:
-            retry_instructions += """
-CRITICAL: User seems stuck in repetitive pattern.
-
-Generate a fresh answer that:
-1. Acknowledges the previous discussion briefly
-2. Takes the conversation in a NEW direction
-3. Offers specific, different followup options
-
-Example: "We've covered the orchestration layer pretty thoroughly. Want to see how this pattern adapts to enterprise use cases like customer support?"
-"""
-
-        if "missing_enterprise_guidance" in guidance_needed:
-            retry_instructions += """
-CRITICAL: User is progressing from orchestration to enterprise adaptation.
-
-Your answer MUST include:
-1. Enterprise adaptation examples (customer support, internal docs)
-2. How the architecture scales to production
-3. Specific guidance on next steps
-
-Followups must guide to customer support, internal docs, or production patterns.
-"""
-
-        if "suggest_depth_increase" in guidance_needed:
-            retry_instructions += """
-CRITICAL: User is ready to go deeper.
-
-Your answer should:
-1. Provide more technical depth than previous responses
-2. Include code-level details or implementation specifics
-3. Offer to show actual node implementations or architecture diagrams
-"""
-
-        if "suggest_synthesis" in guidance_needed:
-            retry_instructions += """
-CRITICAL: User has explored multiple topics - time to synthesize.
-
-Your answer should:
-1. Connect the dots between topics they've explored
-2. Show the end-to-end flow
-3. Explain how the pieces work together
-"""
-
-    else:
-        # No retry needed for other cases
-        return original_answer
-
-    try:
-        enhanced_answer = rag_engine.response_generator.generate_contextual_response(
-            query=state.get("query", ""),
-            context=retrieved_chunks,
-            role=state.get("role", ""),
-            chat_history=state.get("chat_history", []),
-            extra_instructions=retry_instructions,
-            model_name=state.get("analytics_metadata", {}).get("selected_model", "claude-sonnet-4-5-20250929")
-        )
-
-        # Validate retry succeeded
-        word_count = len(enhanced_answer.split())
-        required_layers = ["**Frontend Layer:**", "**Backend/Orchestration Layer:**",
-                          "**Data Layer:**", "**Observability Layer:**", "**Deployment Layer:**"]
-        missing = [l for l in required_layers if l not in enhanced_answer]
-
-        if not missing and word_count >= 250:
-            logger.info(f"✅ Retry succeeded: {word_count} words, all 5 layers present")
-            return enhanced_answer
-        else:
-            logger.warning(f"⚠️ Retry still insufficient: {word_count} words, missing {len(missing)} layers")
-            return original_answer  # Fall back to original
-
-    except Exception as e:
-        logger.error(f"Retry generation failed: {e}")
-        return original_answer
 
 
 # Import retriever functions with graceful fallback
@@ -338,131 +150,6 @@ def _split_answer_and_sources(answer: str) -> tuple[str, str]:
     return answer.strip(), ""
 
 
-def _add_subcategory_code_blocks(
-    sections: List[str],
-    active_subcats: List[str],
-    rag_engine: RagEngine,
-    query: str,
-    role: str,
-    depth: int
-) -> None:
-    """Add code blocks and diagrams based on active technical subcategories.
-
-    Subcategory-aware enrichments:
-    - state_management_depth → ConversationState dataclass
-    - architecture_depth → LangGraph pipeline flow
-    - data_pipeline_depth → pgvector retrieval code
-    - stack_depth → requirements/dependencies table
-
-    Args:
-        sections: List of formatted sections to append to
-        active_subcats: Active subcategory names
-        rag_engine: RAG engine for code retrieval
-        query: User query for context
-        role: User role for filtering
-        depth: Depth level for toggle defaults
-    """
-    try:
-        # State management: Show ConversationState structure
-        if "state_management_depth" in active_subcats:
-            results = rag_engine.retrieve_with_code("ConversationState dataclass", role=role)
-            snippets = results.get("code_snippets", []) if results else []
-
-            if snippets:
-                snippet = snippets[0]
-                code_content = snippet.get("content", "")
-                if is_valid_code_snippet(code_content):
-                    formatted_code = content_blocks.format_code_snippet(
-                        code=code_content,
-                        file_path="assistant/state/conversation_state.py",
-                        language="python",
-                        description="ConversationState schema with all tracked fields",
-                    )
-                    sections.append("")
-                    sections.append(formatted_code)
-
-        # Data pipeline: Show pgvector retrieval
-        if "data_pipeline_depth" in active_subcats:
-            results = rag_engine.retrieve_with_code("pgvector retrieval", role=role)
-            snippets = results.get("code_snippets", []) if results else []
-
-            if snippets:
-                snippet = snippets[0]
-                code_content = snippet.get("content", "")
-                if is_valid_code_snippet(code_content):
-                    formatted_code = content_blocks.format_code_snippet(
-                        code=code_content,
-                        file_path="assistant/retrieval/pgvector_retriever.py",
-                        language="python",
-                        description="Vector search with Supabase RPC",
-                    )
-                    sections.append("")
-                    sections.append(formatted_code)
-
-    except Exception as exc:
-        logger.warning(f"Subcategory code enrichment failed: {exc}")
-
-
-def _summarize_answer(text: str, depth: int) -> List[str]:
-    """Extract key sentences from answer for summary bullets.
-
-    Handles Q&A format cleanup: If LLM generated answer in Q:/A: format,
-    extracts just the answer portions and formats as clean bullets.
-
-    Avoids splitting on numbered list periods (1. 2. 3.) and markdown headers.
-
-    Args:
-        text: Answer body text
-        depth: User's depth preference (1=brief, 2=detailed, 3=comprehensive)
-
-    Returns:
-        List of summary bullet strings
-
-    Example:
-        >>> _summarize_answer("First point. Second point. Third point.", depth=1)
-        ["- First point.", "- Second point."]
-        >>> _summarize_answer("Q: What is RAG? A: Retrieval-Augmented Generation.", depth=1)
-        ["- Retrieval-Augmented Generation"]
-    """
-    # Sentence splitting pattern that avoids:
-    # - Numbered lists (1. 2. 3.)
-    # - Markdown bold numbered headers (**1. **2.)
-    # Uses negative lookbehind to skip periods after digits
-    sentence_split_pattern = r'(?<=[.!?])(?<!\d\.)(?<!\*\*\d\.)\s+'
-
-    # Check if answer is in Q&A format and extract just answer portions
-    qa_pattern = r'Q:\s*.*?\s*A:\s*(.*?)(?=Q:|$)'
-    qa_matches = re.findall(qa_pattern, text, re.DOTALL | re.IGNORECASE)
-
-    if qa_matches:
-        # Extract answer portions only, ignore question format
-        sentences = []
-        for answer_text in qa_matches:
-            answer_sentences = [s.strip() for s in re.split(sentence_split_pattern, answer_text.strip()) if s.strip()]
-            sentences.extend(answer_sentences)
-        logger.debug(f"Detected Q&A format, extracted {len(sentences)} answer sentences")
-    else:
-        # Normal sentence splitting (avoiding numbered list periods)
-        sentences = [s.strip() for s in re.split(sentence_split_pattern, text) if s.strip()]
-
-    # Filter out orphaned markdown headers like "**1." or "**2."
-    sentences = [s for s in sentences if not re.match(r'^\*\*\d+\.?\s*$', s)]
-
-    limit = 2 if depth <= 1 else 3
-    summary = []
-    for sentence in sentences:
-        if sentence.lower().startswith("sources:"):
-            continue
-        # Remove any remaining "Q:" or "A:" prefixes
-        sentence = re.sub(r'^[QA]:\s*', '', sentence, flags=re.IGNORECASE).strip()
-        # Skip sentences that are just markdown formatting artifacts
-        if sentence and not re.match(r'^\*\*\d+\.?\s*$', sentence):
-            summary.append(f"- {sentence}")
-        if len(summary) >= limit:
-            break
-    return summary
-
-
 # ============================================================================
 # OUT-OF-SCOPE DETECTION - Detect queries outside Portfolia's knowledge base
 # ============================================================================
@@ -527,71 +214,32 @@ def detect_out_of_scope(query: str, role_mode: str = "explorer") -> Tuple[bool, 
 
 
 def format_answer(state: ConversationState, rag_engine: RagEngine) -> Dict[str, Any]:
-    """Structure the draft answer using headings, bullets, and toggles.
+    """Assemble the final answer from the draft plus planned action content.
 
-    This is the final presentation layer that transforms a plain LLM-generated
-    answer into a rich, structured response with:
-    - Teaching Takeaways (summary bullets)
-    - Full Walkthrough (expandable detailed explanation)
-    - Conditional enrichments based on pending actions:
-        * Live analytics snapshot
-        * Cost/latency/grounding metrics
-        * Engineering sequence diagram
-        * Enterprise adaptation diagram
-        * Code references
-        * Import explanations
-        * Fun facts
-        * MMA fight link
-        * LinkedIn/resume links
-        * Confession prompt
-    - Sources (expandable citations)
-    - Where next? (followup prompts)
+    The draft is cleaned first (chunk citations, italic emphasis, menu
+    endings, voice rules), then content for pending actions is appended:
+    - Live analytics snapshot
+    - Code references and import explanations
+    - Fun facts / MMA fight link
+    - LinkedIn / GitHub links and the reach-out prompt
 
-    Layout control:
-    - depth_level: Controls which toggles are open by default
-    - layout_variant: "mixed" | "engineering" | "business"
-    - pending_actions: List of action dicts with "type" field
+    Finishes with em-dash stripping and link throttling. Also marks the
+    current topic as explored in session_memory (analytics).
 
     Performance:
     - Baseline: ~20ms (string manipulation only)
     - With live analytics: ~300ms (API call to /api/analytics)
-    - With code retrieval: ~150ms (pgvector search)
-
-    Design Principles:
-    - SRP: Only handles formatting, doesn't generate or retrieve content
-    - Extensibility: Easy to add new action types and enrichments
-    - Role awareness: Different blocks for technical vs nontechnical
-    - Observability: Logs failures gracefully without crashing pipeline
+    - With code retrieval: ~150ms (code index search)
 
     Args:
         state: ConversationState with draft_answer and pending_actions
         rag_engine: RAG engine for code retrieval (if needed)
 
     Returns:
-        Updated state with:
-        - answer: Fully formatted answer with all enrichments
-        - followup_prompts: List of suggested next questions
-
-    Example:
-        >>> state = {
-        ...     "draft_answer": "RAG works by...",
-        ...     "pending_actions": [{"type": "include_code_reference"}],
-        ...     "depth_level": 2
-        ... }
-        >>> format_answer(state, rag_engine)
-        >>> "**Teaching Takeaways**" in state["answer"]
-        True
+        Partial state update with the fully formatted answer
     """
-    # GUARDRAIL: Retry generation if quality check failed
-    base_answer = _retry_generation_if_insufficient(state, rag_engine)
-
-    if base_answer is None:
-        # Use draft_answer from generate_draft() - do NOT fall back to old answer
-        # Falling back to old answer would preserve welcome messages from previous turns
-        base_answer = state.get("draft_answer")
-
-    # Extract content from base_answer if it's an AIMessage object
-    base_answer = _extract_content_from_message(base_answer)
+    # Extract content from draft_answer (may be an AIMessage object)
+    base_answer = _extract_content_from_message(state.get("draft_answer"))
 
     if base_answer is None or not base_answer:
         logger.error("format_answer called without draft_answer")
@@ -712,10 +360,6 @@ def format_answer(state: ConversationState, rag_engine: RagEngine) -> Dict[str, 
     sections: List[str] = []
     sections.append(body_text)
 
-    # Extract active technical subcategories for smart artifact selection
-    active_subcats = state.get("analytics_metadata", {}).get("technical_subcategories", [])
-    show_technical_depth = state.get("show_technical_depth", False)
-
     # Live analytics snapshot (data_display_requested action)
     if "render_live_analytics" in action_types:
         try:
@@ -739,116 +383,31 @@ def format_answer(state: ConversationState, rag_engine: RagEngine) -> Dict[str, 
             sections.append("")
             sections.append("Live analytics are temporarily unavailable. I can share the cached summary if you like.")
 
-    # Cost/latency/grounding metrics
-    if "include_metrics_block" in action_types:
-        from assistant.observability.self_report import SelfReporter
-        metrics, source = content_blocks.cost_latency_grounded_block(
-            SelfReporter().snapshot())
-        metrics_lines = "\n".join(f"- {m}" for m in metrics)
-        sections.append("")
-        sections.append(f"**Cost · Latency · Grounding**\n{metrics_lines}\n_Source: {source}_")
-
-    # Engineering sequence diagram
-    if "include_sequence_diagram" in action_types or (show_technical_depth and "architecture_depth" in active_subcats):
-        sections.append("")
-        sections.append(content_blocks.engineering_sequence_diagram())
-
-    # Enterprise adaptation diagram
-    if "include_adaptation_diagram" in action_types:
-        sections.append("")
-        sections.append(content_blocks.enterprise_adaptation_diagram())
-
-    # Subcategory-aware code enrichments
-    if show_technical_depth and active_subcats:
-        _add_subcategory_code_blocks(sections, active_subcats, rag_engine, query, role, depth)
-
     # Code reference (retrieves from code index) - for explicit actions or general technical queries
     if "include_code_reference" in action_types:
-        # Check if this is an architecture-specific code request
-        code_actions = [a for a in pending_actions if a.get("type") == "include_code_reference"]
-        architecture_context = any(a.get("context") == "architecture" for a in code_actions)
+        try:
+            results = rag_engine.retrieve_with_code(query, role=role)
+            snippets = results.get("code_snippets", []) if results else []
+        except Exception as exc:
+            logger.warning(f"Code retrieval failed: {exc}")
+            snippets = []
 
-        if architecture_context:
-            # Architecture queries: show the real runtime structure — a
-            # faithful condensation of the pipeline tuple in
-            # assistant/flows/conversation_flow.py (22 nodes, stages 0-7).
-            architecture_code = """# Functional conversation pipeline (assistant/flows/conversation_flow.py)
-# Nodes run in order; each returns a partial dict merged into shared state.
-
-pipeline = (
-    # Stage 0: initialization
-    initialize_conversation_state,
-    # Stage 1: first contact (menu prompt, deterministic greetings)
-    prompt_for_role_selection,
-    handle_greeting,
-    # Stage 1.5: intent routing — classify BEFORE retrieval (Claude Haiku)
-    classify_message_intent,
-    handle_non_knowledge_intent,
-    # Stage 2: understanding
-    classify_role_mode,
-    classify_intent,
-    detect_conversation_phase,
-    extract_entities,
-    # Stage 3: query preparation
-    assess_clarification_need,
-    ask_clarifying_question,
-    presentation_controller,
-    compose_query,
-    # Stage 4: retrieval (pgvector, permissive 0.30 floor; 0.35 grounding gate)
-    retrieve_chunks,
-    validate_grounding,
-    handle_grounding_gap,
-    # Stage 5: generation (Claude Sonnet 4.5) + claim verification
-    generate_draft,
-    hallucination_check,
-    # Stage 6: enrichment
-    plan_actions,
-    format_answer,
-    # Stage 7: side effects + memory
-    execute_actions,
-    update_memory,
-)
-
-for node in pipeline:
-    state.update(node(state) or {})
-    if state.get("pipeline_halt") or state.get("is_greeting"):
-        break  # short-circuits: greetings, forms, clarifications
-
-log_and_notify(state)  # analytics — always runs, even on short-circuit"""
-
-            formatted_code = content_blocks.format_code_snippet(
-                code=architecture_code,
-                file_path="assistant/flows/conversation_flow.py",
-                language="python",
-                description="Functional pipeline: 22 nodes across 8 stages, deterministic short-circuits",
-            )
-            sections.append("")
-            sections.append(formatted_code)
-        else:
-            # Normal code retrieval from code index
-            try:
-                results = rag_engine.retrieve_with_code(query, role=role)
-                snippets = results.get("code_snippets", []) if results else []
-            except Exception as exc:
-                logger.warning(f"Code retrieval failed: {exc}")
-                snippets = []
-
-            if snippets:
-                snippet = snippets[0]
-                code_content = snippet.get("content", "")
-                citation = snippet.get("citation", "codebase")
-                if is_valid_code_snippet(code_content):
-                    formatted_code = content_blocks.format_code_snippet(
-                        code=code_content,
-                        file_path=citation,
-                        language="python",
-                        description="Core logic referenced in this explanation",
-                    )
-                    sections.append("")
-                    sections.append(formatted_code)
-            elif "include_code_reference" in action_types:
+        if snippets:
+            snippet = snippets[0]
+            code_content = snippet.get("content", "")
+            citation = snippet.get("citation", "codebase")
+            if is_valid_code_snippet(code_content):
+                formatted_code = content_blocks.format_code_snippet(
+                    code=code_content,
+                    file_path=citation,
+                    language="python",
+                    description="Core logic referenced in this explanation",
+                )
                 sections.append("")
-                sections.append("Code index is refreshing; happy to walk through the architecture instead.")
+                sections.append(formatted_code)
+        else:
+            sections.append("")
+            sections.append("Code index is refreshing; happy to walk through the architecture instead.")
 
     # Import explanations (stack justifications)
     if "explain_imports" in action_types:
@@ -879,7 +438,7 @@ log_and_notify(state)  # analytics — always runs, even on short-circuit"""
         sections.append(content_blocks.fun_facts_block())
 
     # MMA fight link
-    if "share_mma_link" in action_types or state.get("query_type") == "mma":
+    if state.get("query_type") == "mma":
         sections.append("")
         sections.append(content_blocks.mma_fight_link())
 
@@ -893,106 +452,29 @@ log_and_notify(state)  # analytics — always runs, even on short-circuit"""
         sections.append("")
         sections.append(f"GitHub: {GITHUB_URL}")
 
-    # Resume offer prompt (before sending)
-    if "offer_resume_prompt" in action_types and not state.get("offer_sent"):
-        sections.append("")
-        sections.append("If it would help, I can share Noah's résumé or LinkedIn. Just let me know.")
-
     # Reach out prompt
     if "ask_reach_out" in action_types:
         sections.append("")
         sections.append("Would you like Noah to reach out directly?")
 
-    # Confession prompt
-    if "collect_confession" in action_types:
-        sections.append("")
-        sections.append(
-            "💌 Your message is safe. Share it anonymously or add contact info and I'll pass it privately to Noah."
-        )
-
     # Sources — omit from displayed answer to keep output clean.
     # The sources are still available in the retrieved_chunks state field.
 
-    # Merged: Generate followup prompts (from suggest_followups node)
-    # Use subcategory-aware logic for precision targeting
-    intent = state.get("query_intent") or state.get("query_type") or "general"
+    # Pillar-exploration tracking: marks the current topic as explored in
+    # session_memory. log_and_notify reports this as projects_asked_about.
     role_mode = state.get("role_mode", "explorer")
-    followup_variant = state.get("followup_variant", "mixed")
     chat_history = state.get("chat_history", [])
     session_memory = state.get("session_memory", {})
-
-    # =========================================================================
-    # CRITICAL: Update pillar exploration BEFORE generating follow-ups
-    # This ensures current topic is marked explored BEFORE we suggest what's next
-    # =========================================================================
     current_pillar = _extract_current_topic_from_query(query, role_mode)
     if current_pillar and session_memory:
         explored = set(session_memory.get("explored_pillars", []))
         if current_pillar not in explored:
             explored.add(current_pillar)
             session_memory["explored_pillars"] = list(explored)
-            logger.debug(f"Marked pillar '{current_pillar}' as explored BEFORE generating follow-ups")
 
         # Also update pillar depth counter
         pillar_depth = session_memory.setdefault("pillar_depth", {})
         pillar_depth[current_pillar] = pillar_depth.get(current_pillar, 0) + 1
-        logger.debug(f"Pillar depth for '{current_pillar}': {pillar_depth[current_pillar]}")
-
-    # Pass quality warnings, guidance flags, and conversation phase for context-aware followups
-    quality_warnings = state.get("answer_quality_warning")
-    guidance_flags = state.get("conversation_guidance_needed", [])
-    conversation_phase = state.get("conversation_phase")
-
-    followups = _build_followups(
-        variant=followup_variant,
-        intent=intent,
-        active_subcats=active_subcats,
-        role_mode=role_mode,
-        chat_history=chat_history,
-        session_memory=session_memory,
-        quality_warnings=quality_warnings,
-        guidance_flags=guidance_flags,
-        conversation_phase=conversation_phase,
-        query=query  # Pass query to filter current topic from suggestions
-    )
-
-    # Store followup prompts in state for the frontend to use as suggestion chips,
-    # but don't append them to the answer text — keeps the response conversational.
-    if followups:
-        state["followup_prompts"] = followups
-
-    # SUBTLE AVAILABILITY MENTION - Natural transition to resume when engagement is high
-    # Only for hiring managers who have demonstrated engagement but haven't been offered resume yet
-    if (role in ["Hiring Manager (technical)", "Hiring Manager (nontechnical)"] and
-        not state.get("offer_sent") and
-        "offer_resume_prompt" not in action_types):
-
-        # Check engagement criteria for subtle mention
-        engagement_score = state.get("engagement_score", 0)
-        depth_level = state.get("depth_level", 1)
-        hiring_signals_strong = state.get("hiring_signals_strong", False)
-
-        # Conditions for subtle availability mention:
-        # - High engagement (score >= 12) but not quite at offer threshold (15)
-        # - OR medium depth (2) with some hiring signals
-        should_add_subtle_mention = (
-            (12 <= engagement_score < 15) or
-            (depth_level >= 2 and hiring_signals_strong)
-        )
-
-        # Only mention once per session
-        availability_mentioned = session_memory.get("persona_hints", {}).get("availability_mentioned", False)
-
-        if should_add_subtle_mention and not availability_mentioned:
-            sections.append("")
-            sections.append(
-                "_By the way, Noah built all of this while working at Tesla. "
-                "If you're curious about bringing this kind of GenAI thinking to your team, "
-                "I'd be happy to share his resume and LinkedIn._"
-            )
-            # Mark that we've mentioned availability
-            state.setdefault("session_memory", {}).setdefault("persona_hints", {})["availability_mentioned"] = True
-            logger.info(f"📌 Added subtle availability mention (engagement={engagement_score}, depth={depth_level})")
 
     enriched_answer = "\n".join(section for section in sections if section is not None)
 
@@ -1006,200 +488,4 @@ log_and_notify(state)  # analytics — always runs, even on short-circuit"""
     enriched_answer = _throttle_links(enriched_answer, chat_history)
 
     # Return partial update dict (not full state) to avoid preserving old fields
-    # In LangGraph StateGraph, nodes should return partial updates
-    partial_update: Dict[str, Any] = {
-        "answer": enriched_answer.strip()
-    }
-    if followups:
-        partial_update["followup_prompts"] = followups
-    return partial_update
-
-
-def _detect_topic_from_query(query: str) -> Optional[str]:
-    """Extract topic from a user query.
-
-    Args:
-        query: User's query string
-
-    Returns:
-        Topic string or None if no clear topic detected
-    """
-    if not query:
-        return None
-
-    query_lower = query.lower()
-
-    # Map query keywords to topics
-    topic_keywords = {
-        "background": ["resume", "cv", "linkedin", "github", "career", "background", "noah", "experience", "skills", "certifications"],
-        "data_pipeline": ["data pipeline", "embeddings", "vector", "pgvector", "chunking", "analytics", "ingestion", "data flow"],
-        "orchestration": ["orchestration", "langgraph", "nodes", "pipeline", "state", "safeguards", "flow"],
-        "architecture": ["architecture", "tech stack", "frontend", "backend", "system design"],
-        "enterprise": ["enterprise", "customer support", "adaptation", "scaling", "production", "adapt"],
-    }
-
-    for topic, keywords in topic_keywords.items():
-        if any(kw in query_lower for kw in keywords):
-            return topic
-
-    return None
-
-
-def _detect_previous_topic(chat_history: List[Dict], current_query: str = None) -> str:
-    """Detect the topic from the previous turn's conversation.
-
-    Excludes "Where next?" followup sections and <details> blocks to avoid
-    false topic detection from suggested next steps.
-
-    Fix 5: Only returns a topic if it's relevant to the current query.
-    This prevents "Building on our architecture discussion" when user asks about resume.
-
-    Args:
-        chat_history: List of conversation messages
-        current_query: Optional current query to check topic relevance
-
-    Returns:
-        Topic string (e.g., "orchestration", "architecture", "data_pipeline") or empty string
-    """
-    if not chat_history or len(chat_history) < 2:
-        return ""
-
-    # Look at the last assistant message to extract topic
-    # Go backwards to find the most recent assistant message
-    previous_topic = None
-    for msg in reversed(chat_history[-6:]):  # Check last 6 messages
-        if isinstance(msg, dict):
-            role = msg.get("role") or msg.get("type", "")
-            content = msg.get("content", "")
-        elif hasattr(msg, "type"):
-            role = msg.type
-            content = getattr(msg, "content", "")
-        else:
-            continue
-
-        if role in ["assistant", "ai"]:
-            # EXCLUDE followup sections from topic detection
-            # These often mention topics as suggestions, not as the actual discussed topic
-            content_for_detection = content
-
-            # Remove "Where next?" section and everything after
-            content_for_detection = re.sub(
-                r'\*\*Where next\?\*\*.*$', '', content_for_detection,
-                flags=re.DOTALL | re.IGNORECASE
-            )
-
-            # Remove <details> blocks (collapsed sections with suggestions)
-            content_for_detection = re.sub(
-                r'<details>.*?</details>', '', content_for_detection,
-                flags=re.DOTALL
-            )
-
-            # Remove citation blocks
-            content_for_detection = re.sub(
-                r'<details>\s*<summary>Show citations</summary>.*?</details>', '',
-                content_for_detection, flags=re.DOTALL
-            )
-
-            # Log cleaned content for debugging
-            logger.debug(f"Topic detection input (cleaned): '{content_for_detection[:200]}...'")
-
-            content_lower = content_for_detection.lower()
-
-            # Extract key topics from the assistant's core response (not suggestions)
-            # Order matters - check more specific topics first
-            topic_keywords = {
-                "data_pipeline": ["data pipeline", "embeddings", "vector storage", "pgvector", "chunking", "analytics", "ingestion"],
-                "orchestration": ["orchestration", "langgraph", "nodes", "pipeline stages", "state management"],
-                "architecture": ["architecture", "tech stack", "system design", "frontend", "backend"],
-                "enterprise": ["enterprise", "customer support", "adaptation", "scaling", "production"],
-                "retrieval": ["retrieval", "rag", "semantic search", "chunks"],
-                "background": ["career", "tesla", "mma", "professional background", "github", "noah's", "resume", "linkedin"]
-            }
-
-            for topic, keywords in topic_keywords.items():
-                if any(kw in content_lower for kw in keywords):
-                    logger.debug(f"Detected previous topic: '{topic}'")
-                    previous_topic = topic
-                    break
-
-            if previous_topic:
-                break
-
-    # Fix 5: Only return topic if it matches current query's topic
-    # Don't say "Building on our architecture discussion" when user asks about resume
-    if previous_topic and current_query:
-        current_topic = _detect_topic_from_query(current_query)
-        if current_topic and current_topic != previous_topic:
-            logger.debug(f"Skipping turn reference: previous='{previous_topic}', current='{current_topic}' (mismatch)")
-            return ""  # Topics don't match, skip the turn reference
-
-    return previous_topic or ""
-
-
-def _validate_cross_turn_references(answer: str, chat_history: List[Dict]) -> Dict[str, Any]:
-    """Check if answer references previous turns.
-
-    Args:
-        answer: The formatted answer text
-        chat_history: List of conversation messages
-
-    Returns:
-        Dict with validation results
-    """
-    if not chat_history or len(chat_history) < 4:
-        return {"has_references": False, "reference_count": 0, "chat_history_length": len(chat_history)}
-
-    answer_lower = answer.lower()
-    reference_phrases = [
-        "building on", "as we discussed", "turn 1", "turn 2", "turn 3", "turn 4",
-        "earlier", "previous conversation", "as we explored", "mentioned earlier",
-        "before", "previously", "we talked about"
-    ]
-
-    reference_count = sum(1 for phrase in reference_phrases if phrase in answer_lower)
-    has_references = reference_count > 0
-
-    if len(chat_history) >= 6 and not has_references:
-        logger.warning(
-            f"Answer missing cross-turn references: chat_history_len={len(chat_history)}, "
-            f"answer_preview={answer[:100]}"
-        )
-
-    return {
-        "has_references": has_references,
-        "reference_count": reference_count,
-        "chat_history_length": len(chat_history)
-    }
-
-
-def _validate_memory_demonstration(answer: str) -> Dict[str, Any]:
-    """Check if answer demonstrates memory accumulation (when asked).
-
-    Args:
-        answer: The formatted answer text
-
-    Returns:
-        Dict with validation results
-    """
-    answer_lower = answer.lower()
-    memory_phrases = [
-        "turn 1", "turn 2", "turn 3", "accumulated", "improved",
-        "similarity", "because", "enabled by", "depth_level",
-        "topics", "chat_history", "session_memory", "progressive",
-        "each turn", "over time", "as conversation", "builds on"
-    ]
-
-    memory_demo_count = sum(1 for phrase in memory_phrases if phrase in answer_lower)
-    has_demonstration = memory_demo_count >= 3  # At least 3 memory-related phrases
-
-    if not has_demonstration:
-        logger.warning(
-            f"Memory query missing demonstration: answer_preview={answer[:100]}, "
-            f"phrase_count={memory_demo_count}"
-        )
-
-    return {
-        "has_demonstration": has_demonstration,
-        "phrase_count": memory_demo_count,
-        "is_memory_query": True
-    }
+    return {"answer": enriched_answer.strip()}
