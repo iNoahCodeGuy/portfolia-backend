@@ -113,3 +113,54 @@ def test_window_expiry_unblocks(client, monkeypatch):
         lambda: real_time + api_main.RATE_LIMIT_WINDOW_SECONDS + 1,
     )
     assert _post(client).status_code == 200
+
+
+class TestSessionStoreIsBounded:
+    """The process is long-lived on Railway; the store must not grow forever.
+
+    Regression: `sessions` was a plain dict that gained one entry per
+    visitor and never released any — a slow leak with no upper bound.
+    """
+
+    def test_store_stops_growing_at_the_cap(self, client, monkeypatch):
+        monkeypatch.setattr(api_main, "MAX_TRACKED_SESSIONS", 5)
+        api_main.sessions.clear()
+
+        for i in range(20):
+            api_main._get_session(f"session-{i}")
+
+        assert len(api_main.sessions) == 5
+
+    def test_eviction_is_least_recently_used(self, monkeypatch):
+        monkeypatch.setattr(api_main, "MAX_TRACKED_SESSIONS", 3)
+        api_main.sessions.clear()
+
+        for name in ("a", "b", "c"):
+            api_main._get_session(name)
+        # Touching "a" makes "b" the least recently used.
+        api_main._get_session("a")
+        api_main._get_session("d")
+
+        assert "b" not in api_main.sessions
+        assert set(api_main.sessions) == {"a", "c", "d"}
+
+    def test_returning_visitor_keeps_accumulated_memory(self, monkeypatch):
+        """Eviction is a cap, not a reset: a live session keeps its memory."""
+        monkeypatch.setattr(api_main, "MAX_TRACKED_SESSIONS", 10)
+        api_main.sessions.clear()
+
+        session = api_main._get_session("returning")
+        session["session_memory"]["topics"] = ["retrieval"]
+
+        assert api_main._get_session("returning")["session_memory"]["topics"] == ["retrieval"]
+
+    def test_evicted_visitor_gets_a_working_session_not_an_error(self, monkeypatch):
+        monkeypatch.setattr(api_main, "MAX_TRACKED_SESSIONS", 1)
+        api_main.sessions.clear()
+
+        api_main._get_session("old")["session_memory"]["topics"] = ["gone"]
+        api_main._get_session("new")
+
+        revived = api_main._get_session("old")
+        assert revived["session_memory"] == {}
+        assert revived["chat_history"] == []

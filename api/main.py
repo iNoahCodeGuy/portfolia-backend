@@ -10,7 +10,7 @@ import sys
 import time
 import traceback
 import uuid
-from collections import defaultdict, deque
+from collections import OrderedDict, defaultdict, deque
 from copy import deepcopy
 from typing import Deque, Dict, List, Optional
 
@@ -120,7 +120,30 @@ def health():
 
 
 # --- In-memory session store ---
-sessions: dict[str, dict] = {}
+# The frontend sends chat_history on every request, but not session_memory
+# (accumulated topics, explored pillars, the history backup), so the server
+# still holds per-session continuity. Bounded: this process is long-lived on
+# Railway, and an unbounded dict grows one entry per visitor forever.
+# Eviction is least-recently-used; an evicted visitor loses accumulated
+# memory but keeps working, because chat_history comes from the client.
+MAX_TRACKED_SESSIONS = 1000
+sessions: "OrderedDict[str, dict]" = OrderedDict()
+
+
+def _get_session(session_id: str) -> dict:
+    """Fetch or create a session, evicting the least recently used."""
+    session = sessions.pop(session_id, None)
+    if session is None:
+        session = {
+            "chat_history": [],
+            "session_memory": {},
+            "role": "Just looking around",
+        }
+    sessions[session_id] = session  # re-insert as most recently used
+    while len(sessions) > MAX_TRACKED_SESSIONS:
+        evicted, _ = sessions.popitem(last=False)
+        logger.info("Evicted least-recently-used session %s", evicted)
+    return session
 
 # --- Shared RAG engine (initialized once at startup) ---
 rag_engine = RagEngine()
@@ -177,21 +200,16 @@ class ChatResponse(BaseModel):
     form: Optional[str] = None
 
 
-# --- Menu mappings ---
-MENU_MAP = {
-    "Learn more about Noah": "1",
-    "See what Noah has built": "2",
-    "How I relate to Enterprise AI": "3",
-    "Just looking around": "Just looking around",  # free-text, pass through
-    "Confess a crush": "4",
-}
-
-ROLE_MAP = {
-    "Learn more about Noah": "Learn more about Noah",
-    "See what Noah has built": "See what Noah has built",
-    "How I relate to Enterprise AI": "How I relate to Enterprise AI",
-    "Just looking around": "Just looking around",
-    "Confess a crush": "Looking to confess crush",
+# --- Menu buttons ---
+# Button label -> (pipeline query, role). One map: these were two dicts
+# keyed on the same five strings, so adding a button meant editing both.
+MENU_BUTTONS = {
+    "Learn more about Noah": ("1", "Learn more about Noah"),
+    "See what Noah has built": ("2", "See what Noah has built"),
+    "How I relate to Enterprise AI": ("3", "How I relate to Enterprise AI"),
+    # Free text, passed through unchanged.
+    "Just looking around": ("Just looking around", "Just looking around"),
+    "Confess a crush": ("4", "Looking to confess crush"),
 }
 
 
@@ -215,31 +233,18 @@ def chat(req: ChatRequest, request: Request):
     try:
         session_id = req.session_id or str(uuid.uuid4())
 
-        # Retrieve or create session state
-        if session_id not in sessions:
-            sessions[session_id] = {
-                "chat_history": [],
-                "session_memory": {},
-                "role": "Just looking around",
-            }
-        session = sessions[session_id]
+        session = _get_session(session_id)
 
         # If frontend sent chat_history, use it (stateless mode)
         # Otherwise fall back to server-side session store
         if req.chat_history is not None:
             session["chat_history"] = req.chat_history
 
-        # Set role from button text or frontend-provided role
-        original_message = user_message
-        role = ROLE_MAP.get(original_message)
-        if not role and req.role:
-            role = req.role
-        if not role:
-            role = session.get("role", "Just looking around")
+        # A menu button carries both the query the pipeline sees and the
+        # role it selects; anything else is free text.
+        message, button_role = MENU_BUTTONS.get(user_message, (user_message, None))
+        role = button_role or req.role or session.get("role", "Just looking around")
         session["role"] = role
-
-        # Convert menu button text to pipeline format
-        message = MENU_MAP.get(original_message, original_message)
 
         # Build pipeline state
         state = {
