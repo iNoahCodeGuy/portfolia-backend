@@ -98,7 +98,10 @@ def mma_fight_link() -> str:
     Returns:
         Formatted message with YouTube fight link.
     """
-    return f"Watch Noah's featured fight: {supabase_settings.youtube_fight_link}"
+    link = supabase_settings.youtube_fight_link
+    if not link:
+        return "Noah has MMA fight footage; the link isn't configured on this deployment."
+    return f"Watch Noah's featured fight: {link}"
 
 
 def format_code_snippet(

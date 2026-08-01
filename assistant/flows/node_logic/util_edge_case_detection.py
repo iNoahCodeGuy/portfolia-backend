@@ -947,3 +947,96 @@ def _is_nonsensical_query(query: str) -> bool:
                 return True
 
     return False
+
+
+# ============================================================================
+# OUT-OF-SCOPE BRIDGES
+# ============================================================================
+OUT_OF_SCOPE_INDICATORS = [
+    # Generic tech topics Portfolia doesn't cover in depth
+    "kubernetes", "terraform", "ansible", "helm",
+    "react native", "flutter", "swift", "kotlin", "java", "c++", "rust",
+    "machine learning theory", "neural network math", "deep learning theory",
+    "aws lambda", "azure functions", "gcp cloud run",
+    # Personal opinions
+    "what do you think about", "your opinion on", "best programming language",
+    "should i use", "which is better",
+    # Completely unrelated
+    "weather", "sports", "news", "politics", "stock market", "crypto",
+]
+
+# Topics Portfolia does not cover, each mapped to the nearest thing she does.
+#
+# Every key here must also appear in OUT_OF_SCOPE_INDICATORS or its bridge is
+# unreachable — the previous version keyed bridges on "docker"/"aws"/"machine
+# learning" while the indicator list held "docker compose"/"aws lambda"/
+# "machine learning theory", so 6 of 9 bridges could never fire. The
+# assertion below makes that failure loud instead of silent.
+#
+# Deployment facts: the FastAPI backend runs in a container on Railway; the
+# Next.js frontend is on Vercel. Earlier copy here claimed the backend ran on
+# "Vercel Edge Functions", which was never true.
+
+_OUT_OF_SCOPE_BRIDGES = {
+    "kubernetes": (
+        "tech_stack",
+        "The backend runs as a container on Railway, not on Kubernetes. "
+        "Want the deployment architecture?",
+    ),
+    "terraform": (
+        "tech_stack",
+        "No infrastructure-as-code here; Railway and Supabase are configured "
+        "directly. Want to see how the services fit together?",
+    ),
+    "react native": (
+        "tech_stack",
+        "The frontend is Next.js on the web, no mobile app. "
+        "Want the chat interface architecture?",
+    ),
+    "machine learning theory": (
+        "tech_stack",
+        "I use retrieval rather than fine-tuning, which is the cheaper way to "
+        "stay grounded in a knowledge base. Want to see how the RAG pipeline works?",
+    ),
+    "aws lambda": (
+        "tech_stack",
+        "The backend is on Railway with Supabase for data. "
+        "Want to see how the pieces connect?",
+    ),
+    "best programming language": (
+        "noahs_background",
+        "I'm Python end to end. Want to hear about Noah's technical skills?",
+    ),
+}
+
+_GENERIC_OUT_OF_SCOPE = (
+    "That's outside my knowledge base. I'm here to explain Noah's engineering, "
+    "including my own architecture. Want to start there?"
+)
+
+# Producer/consumer contract: an unreachable bridge is a silent dead branch.
+assert all(k in OUT_OF_SCOPE_INDICATORS for k in _OUT_OF_SCOPE_BRIDGES), (
+    "every out-of-scope bridge key must be an indicator: "
+    f"{sorted(set(_OUT_OF_SCOPE_BRIDGES) - set(OUT_OF_SCOPE_INDICATORS))}"
+)
+
+
+def detect_out_of_scope(query: str) -> tuple[bool, str | None, str | None]:
+    """Detect a query outside the knowledge base and pick a bridge topic.
+
+    Args:
+        query: User's query string
+
+    Returns:
+        (is_out_of_scope, bridge_pillar, bridge_prompt)
+    """
+    query_lower = query.lower()
+
+    for indicator in OUT_OF_SCOPE_INDICATORS:
+        if indicator in query_lower:
+            bridge = _OUT_OF_SCOPE_BRIDGES.get(indicator)
+            if bridge:
+                return True, bridge[0], bridge[1]
+            return True, None, _GENERIC_OUT_OF_SCOPE
+
+    return False, None, None

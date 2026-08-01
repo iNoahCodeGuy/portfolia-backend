@@ -241,7 +241,7 @@ def update_memory(state: ConversationState) -> ConversationState:
     for topic, keywords in topic_keywords.items():
         if any(kw in query for kw in keywords) and topic not in topics:
             topics.append(topic)
-            logger.info(f"📝 Extracted topic from query: {topic}")
+            logger.debug(f"Extracted topic from query: {topic}")
 
     # SCALABILITY: Prune old topics (keep last 10 only)
     # This ensures bounded memory usage for indefinite conversations
@@ -386,7 +386,7 @@ def update_memory(state: ConversationState) -> ConversationState:
         exhausted_topics = memory.setdefault("exhausted_topics", [])
         if topic_query_counts[current_topic] >= 3 and current_topic not in exhausted_topics:
             exhausted_topics.append(current_topic)
-            logger.info(f"📚 Topic marked as exhausted: {current_topic} (discussed {topic_query_counts[current_topic]} times)")
+            logger.debug(f"Topic marked as exhausted: {current_topic} (discussed {topic_query_counts[current_topic]} times)")
 
     # SCALABILITY: Comprehensive memory pruning for indefinite conversations (100+ turns)
     # This ensures bounded memory usage regardless of conversation length

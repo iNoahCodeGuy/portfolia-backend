@@ -23,7 +23,7 @@ from assistant.retrieval.import_retriever import (
     get_import_explanation,
     search_import_explanations,
     detect_import_in_query,
-    ROLE_TO_TIER
+    _tier_for_role,
 )
 from assistant.flows import content_blocks
 
@@ -140,10 +140,17 @@ class TestImportRetrieval:
         assert any(name in ["pgvector", "supabase"] for name in import_names)
 
     def test_role_to_tier_mapping(self):
-        """Should map roles to correct tiers."""
-        assert ROLE_TO_TIER["Software Developer"] == "2"
-        assert ROLE_TO_TIER["Hiring Manager (technical)"] == "1"
-        assert ROLE_TO_TIER["Just looking around"] == "1"
+        """Tier lookup must work on the values the pipeline actually sets.
+
+        The old dict was keyed on pre-refactor display names, so every live
+        lookup missed and silently fell back to tier 1.
+        """
+        assert _tier_for_role("See what Noah has built") == "2"
+        assert _tier_for_role("software_developer") == "2"
+        assert _tier_for_role("How I relate to Enterprise AI") == "2"
+        assert _tier_for_role("Just looking around") == "1"
+        assert _tier_for_role("Learn more about Noah") == "1"
+        assert _tier_for_role(None) == "1"
 
 
 class TestCodeFormatting:

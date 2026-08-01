@@ -140,7 +140,7 @@ AMBIGUOUS_QUERIES = {
     },
     "architecture": {
         "options": ["frontend", "backend", "data layer", "full stack overview"],
-        "context": "Portfolia's architecture (Next.js frontend on Vercel, FastAPI backend on Railway, Supabase pgvector data)"
+        "context": "Portfolia's architecture (FastAPI backend on Railway, Supabase pgvector for retrieval, Next.js frontend)"
     },
     "show me how you work": {
         "options": ["code snippets", "data flow", "system diagram", "high-level explanation"],
@@ -371,7 +371,7 @@ def classify_intent(state: ConversationState) -> Dict[str, Any]:
         update["clarification_needed"] = False  # Menu selections are explicit
         logger.info(f"Menu selection detected: '{query}' → option {menu_choice}")
         # DEBUG: Verify state update will propagate
-        logger.info(f"✅ Menu choice SET in update dict: menu_choice={menu_choice}, query_type={update['query_type']}")
+        logger.debug(f"Menu choice set: {menu_choice} (query_type={update['query_type']})")
         state.update(update)
         return state
 

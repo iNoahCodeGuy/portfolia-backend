@@ -36,7 +36,8 @@ def generate_meta_teaching_explanation(state: ConversationState) -> str:
     last_edge_case_query = session_memory.get("last_edge_case_query", user_query)
     role_mode = state.get("role_mode", "explorer")
 
-    is_technical = role_mode in ["software_developer", "hiring_manager_technical"]
+    from assistant.flows.node_logic.stage2_role_routing import TECHNICAL_ROLE_MODES
+    is_technical = role_mode in TECHNICAL_ROLE_MODES
 
     # Get code snippet for this edge case (before try block so it's available in fallback)
     code_snippet = _get_code_snippet_for_edge_case(edge_case_type)
@@ -95,6 +96,9 @@ def _build_meta_teaching_prompt(
     Returns:
         Formatted prompt string
     """
+
+    from assistant.flows.node_logic.stage2_role_routing import TECHNICAL_ROLE_MODES
+    is_technical = role_mode in TECHNICAL_ROLE_MODES
 
     # Map edge case types to function names
     function_map = {
@@ -223,7 +227,7 @@ VOICE: Dry, direct, understated. You are explaining your own machinery to a peer
 - Educational and precise. Every claim about your own code must come from the explanation above — do not invent thresholds, file names, or mechanisms.
 
 User role: {role_mode}
-Is technical: {role_mode in ['software_developer', 'hiring_manager_technical']}
+Is technical: {is_technical}
 
 Write the explanation now. Output the explanation only, nothing else."""
 

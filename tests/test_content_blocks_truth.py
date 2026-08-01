@@ -272,6 +272,45 @@ class TestSelfKnowledgeChunkIsDerived:
             src = open(module.__file__, encoding="utf-8").read()
             assert "21-NODE" not in src, f"{module.__name__} hardcodes a node count"
 
+    def test_generation_prompt_states_the_real_node_count(self):
+        """The persona prompt is the most-served node-count claim of all.
+
+        It said "22 nodes" as a literal, which was right only by luck: the
+        same literal read "21" through two pipeline changes before anyone
+        noticed. Derive it, so it cannot be wrong again.
+        """
+        import re
+
+        from assistant.flows.conversation_flow import PIPELINE_NODE_NAMES
+        from assistant.core.response_generator import ResponseGenerator
+
+        prompt = ResponseGenerator(llm=None)._build_role_prompt(
+            query="what are you?", context_str="", role=None
+        )
+        counts = {int(n) for n in re.findall(r"(\d+)[ -]node", prompt)}
+        counts |= {int(n) for n in re.findall(r"(\d+) nodes", prompt)}
+        assert counts, "prompt should state a node count"
+        assert counts == {len(PIPELINE_NODE_NAMES)}, (
+            f"prompt states node counts {counts}, pipeline has "
+            f"{len(PIPELINE_NODE_NAMES)}"
+        )
+
+    def test_hallucination_grounded_facts_track_the_real_values(self):
+        """Grounded facts must match the constants, or true claims get flagged."""
+        from assistant.flows.conversation_flow import PIPELINE_NODE_NAMES
+        from assistant.flows.node_logic.stage5_generation_nodes import (
+            _prompt_grounded_facts,
+        )
+        from assistant.retrieval.retrieval_constants import (
+            GROUNDING_GATE_THRESHOLD,
+            RETRIEVAL_SIMILARITY_THRESHOLD,
+        )
+
+        facts = _prompt_grounded_facts()
+        assert f"{len(PIPELINE_NODE_NAMES)} nodes" in facts
+        assert f"{RETRIEVAL_SIMILARITY_THRESHOLD:.2f}" in facts
+        assert f"{GROUNDING_GATE_THRESHOLD:.2f}" in facts
+
 
 class TestUngroundableBlocksDeleted:
     @pytest.mark.parametrize("name", ["cost_analysis_table",

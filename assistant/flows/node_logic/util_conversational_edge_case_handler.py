@@ -34,7 +34,8 @@ def generate_edge_case_response(state: ConversationState) -> str:
     role_mode = state.get("role_mode", "explorer")
     chat_history = state.get("chat_history", [])
 
-    is_technical = role_mode in ["software_developer", "hiring_manager_technical"]
+    from assistant.flows.node_logic.stage2_role_routing import TECHNICAL_ROLE_MODES
+    is_technical = role_mode in TECHNICAL_ROLE_MODES
 
     # Build context-aware prompt
     prompt = _build_edge_case_prompt(edge_case_type, query, role_mode, chat_history, is_technical, state)

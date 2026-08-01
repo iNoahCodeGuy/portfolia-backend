@@ -25,12 +25,25 @@ from assistant.core.rag_engine import RagEngine
 from assistant.flows import content_blocks
 from assistant.flows.node_logic.util_code_validation import sanitize_generated_answer
 from assistant.config.supabase_config import supabase_settings
+from assistant.retrieval.retrieval_constants import (
+    GROUNDING_GATE_THRESHOLD,
+    RETRIEVAL_SIMILARITY_THRESHOLD,
+)
 from assistant.flows.node_logic.chain_of_thought import (
     chain_of_thought_generate,
     detect_confusion_signals,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _node_count() -> int:
+    """Number of pipeline nodes, read from the pipeline itself (ADR-0002).
+
+    Imported lazily: conversation_flow imports this module.
+    """
+    from assistant.flows.conversation_flow import PIPELINE_NODE_NAMES
+    return len(PIPELINE_NODE_NAMES)
 
 
 def _estimate_tokens(text: str) -> int:
@@ -342,7 +355,7 @@ def _build_engagement_context(state: dict) -> str | None:
             "\n1. SELF-INTRO (Danaher structure): Name the PROBLEM with "
             "portfolio sites (they're static — you read, you leave, no "
             "follow-up questions). Then the approach: Noah built a "
-            "conversational one. You're the example — 22-node RAG pipeline, "
+            f"conversational one. You're the example — {_node_count()}-node RAG pipeline, "
             "semantic search, intent classification, grounding validation. "
             "Built from scratch to demonstrate production AI architecture."
             "\n2. ML WORK (show range through paired projects): The attrition "
@@ -1033,10 +1046,8 @@ def generate_draft(state: ConversationState, rag_engine: RagEngine) -> Dict[str,
         _situational_added = True
 
     if not _situational_added:
-        from assistant.flows.node_logic.stage6_formatting_nodes import detect_out_of_scope
-        is_out_of_scope, bridge_pillar, bridge_prompt = detect_out_of_scope(
-            query, state.get("role_mode", "explorer")
-        )
+        from assistant.flows.node_logic.util_edge_case_detection import detect_out_of_scope
+        is_out_of_scope, bridge_pillar, bridge_prompt = detect_out_of_scope(query)
         if is_out_of_scope:
             state["out_of_scope_detected"] = True
             state["bridge_suggestion"] = bridge_prompt
@@ -1148,7 +1159,7 @@ def generate_draft(state: ConversationState, rag_engine: RagEngine) -> Dict[str,
         if retrieved_chunks and not is_self_knowledge:
             verbatim_check = _detect_verbatim_copying(answer, retrieved_chunks)
             if verbatim_check["severity"] in ["high", "medium"]:
-                logger.info(f"📝 Verbatim copying detected (severity: {verbatim_check['severity']}): {verbatim_check.get('detected_phrases', [])[:3]}")
+                logger.info(f"Verbatim copying detected (severity: {verbatim_check['severity']}): {verbatim_check.get('detected_phrases', [])[:3]}")
                 answer = _remove_repeated_chunk_phrases(answer)
                 logger.debug("Removed repeated chunk phrases from response")
                 if not update.get("generation_quality_warning"):
@@ -1200,10 +1211,11 @@ def generate_draft(state: ConversationState, rag_engine: RagEngine) -> Dict[str,
 # Facts stated verbatim in the generation system prompt
 # (assistant/core/response_generator.py) are legitimate grounding alongside
 # retrieved chunks — the model is *supposed* to know them without retrieval.
-# Keep in sync with the prompt until a shared constants module exists.
-_PROMPT_GROUNDED_FACTS = """
+# The node count and thresholds are derived, not typed, so this list cannot
+# drift away from the values the prompt actually states.
+_PROMPT_GROUNDED_STATIC_FACTS = """
 75.51% 65.6% 72.07% 58% 48% 47.81% 58.13% 81% 10% 47% 26% 50%
-22 nodes 1536 dimensions 0.30 0.35 2021
+1536 dimensions 2021
 https://github.com/iNoahCodeGuy
 https://www.linkedin.com/in/noah-de-la-calzada-250412358/
 https://github.com/iNoahCodeGuy/portfolia-backend
@@ -1211,6 +1223,21 @@ https://github.com/iNoahCodeGuy/Predicting-Employee-Attrition-Using-Logistic-Reg
 https://github.com/iNoahCodeGuy/Predicting-Employee-Attrition-Using-Naive-Bayes
 https://github.com/iNoahCodeGuy/Customer_Segmentation_decision_trees
 """.lower()
+
+
+def _prompt_grounded_facts() -> str:
+    """Facts the prompt states, with the derived values filled in.
+
+    Deferred to call time because the node count comes from the pipeline
+    module, which imports this one. Derived rather than typed so the node
+    count and thresholds here can never contradict what the prompt says.
+    """
+    from assistant.flows.conversation_flow import PIPELINE_NODE_NAMES
+
+    return (
+        f"{_PROMPT_GROUNDED_STATIC_FACTS} {len(PIPELINE_NODE_NAMES)} nodes "
+        f"{RETRIEVAL_SIMILARITY_THRESHOLD:.2f} {GROUNDING_GATE_THRESHOLD:.2f}"
+    )
 
 _PERCENT_RE = re.compile(r"\d+(?:\.\d+)?%")
 _DOLLAR_RE = re.compile(r"\$[\d,]+(?:\.\d+)?")
@@ -1227,7 +1254,7 @@ def _find_unsupported_claims(answer: str, chunks: List[Dict[str, Any]]) -> List[
     corpus = (
         " ".join(chunk.get("content", "") for chunk in chunks).lower()
         + " "
-        + _PROMPT_GROUNDED_FACTS
+        + _prompt_grounded_facts()
     )
     findings: List[str] = []
 

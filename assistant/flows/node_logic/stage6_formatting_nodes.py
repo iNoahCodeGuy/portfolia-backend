@@ -18,7 +18,7 @@ Performance Characteristics:
 
 import re
 import logging
-from typing import Dict, Any, List, Set, Tuple, Optional
+from typing import Dict, Any, List
 
 from assistant.state.conversation_state import ConversationState
 from assistant.core.rag_engine import RagEngine
@@ -148,69 +148,6 @@ def _split_answer_and_sources(answer: str) -> tuple[str, str]:
         sources = parts[1].strip()
         return body, sources
     return answer.strip(), ""
-
-
-# ============================================================================
-# OUT-OF-SCOPE DETECTION - Detect queries outside Portfolia's knowledge base
-# ============================================================================
-
-OUT_OF_SCOPE_INDICATORS = [
-    # Generic tech topics Portfolia doesn't cover in depth
-    "kubernetes", "docker compose", "terraform", "ansible", "helm",
-    "react native", "flutter", "swift", "kotlin", "java", "c++", "rust",
-    "machine learning theory", "neural network math", "deep learning theory",
-    "aws lambda", "azure functions", "gcp cloud run",
-    # Personal opinions
-    "what do you think about", "your opinion on", "best programming language",
-    "should i use", "which is better",
-    # Completely unrelated
-    "weather", "sports", "news", "politics", "stock market", "crypto",
-]
-
-IN_SCOPE_BRIDGES = {
-    # Map out-of-scope topics to in-scope alternatives with bridge prompts
-    "kubernetes": ("tech_stack", "My deployment uses Vercel serverless rather than Kubernetes. Want to see how the deployment architecture works?"),
-    "docker": ("tech_stack", "I'm deployed on Vercel Edge Functions rather than Docker containers. Want to see the serverless architecture?"),
-    "machine learning": ("tech_stack", "I use RAG instead of fine-tuning - it's more cost-effective for knowledge-grounded responses. Want to see how the RAG pipeline works?"),
-    "react native": ("tech_stack", "My frontend is Next.js for web. Want to see the chat interface architecture?"),
-    "aws": ("tech_stack", "I'm deployed on Vercel with Supabase. Want to see how the cloud architecture works?"),
-    "azure": ("tech_stack", "I'm deployed on Vercel with Supabase. Want to see the deployment architecture?"),
-    "gcp": ("tech_stack", "I'm deployed on Vercel with Supabase. Want to see the cloud architecture?"),
-    "fine-tuning": ("tech_stack", "I use RAG instead of fine-tuning - want to see why that's a better fit for many enterprise use cases?"),
-    "best programming language": ("noahs_background", "I'm built with Python, TypeScript, and SQL. Want to learn about Noah's technical skills?"),
-}
-
-def detect_out_of_scope(query: str, role_mode: str = "explorer") -> Tuple[bool, Optional[str], Optional[str]]:
-    """Detect if query is outside Portfolia's knowledge base and suggest bridge topic.
-
-    Args:
-        query: User's query string
-        role_mode: User's role mode for context
-
-    Returns:
-        Tuple of (is_out_of_scope, bridge_pillar, bridge_prompt)
-        - is_out_of_scope: True if query is outside knowledge base
-        - bridge_pillar: Suggested pillar to redirect to (or None)
-        - bridge_prompt: User-friendly prompt to redirect (or None)
-    """
-    query_lower = query.lower()
-
-    # Check for out-of-scope indicators
-    for indicator in OUT_OF_SCOPE_INDICATORS:
-        if indicator in query_lower:
-            # Check for bridge to in-scope topic
-            bridge = IN_SCOPE_BRIDGES.get(indicator)
-            if bridge:
-                return True, bridge[0], bridge[1]
-
-            # Generic out-of-scope response
-            return True, None, (
-                "That's outside my knowledge base - I'm focused on demonstrating "
-                "Noah's GenAI engineering skills through my own architecture. "
-                "Want to explore how I'm built instead?"
-            )
-
-    return False, None, None
 
 
 def format_answer(state: ConversationState, rag_engine: RagEngine) -> Dict[str, Any]:
@@ -365,10 +302,10 @@ def format_answer(state: ConversationState, rag_engine: RagEngine) -> Dict[str, 
         try:
             import requests
             from assistant.config.supabase_config import supabase_settings
-            if supabase_settings.is_vercel:
-                analytics_url = "https://noahsaiassistant.vercel.app/api/analytics"
-            else:
-                analytics_url = "http://localhost:3000/api/analytics"
+            # The analytics endpoint lives on the frontend deployment.
+            # FRONTEND_URL is the single source; unset means local dev.
+            base = supabase_settings.frontend_url or "http://localhost:3000"
+            analytics_url = f"{base.rstrip('/')}/api/analytics"
 
             response = requests.get(analytics_url, timeout=3)
             response.raise_for_status()

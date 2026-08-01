@@ -29,7 +29,7 @@ def test_search(query: str, top_k: int = 3):
 
     # Generate query embedding
     print("🧠 Generating query embedding...")
-    openai_client = OpenAI(api_key=supabase_settings.api_key)
+    openai_client = OpenAI(api_key=supabase_settings.openai_api_key)
     response = openai_client.embeddings.create(
         model="text-embedding-3-small",
         input=query

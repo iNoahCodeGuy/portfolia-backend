@@ -64,24 +64,20 @@ class PgVectorRetriever:
         )
     """
 
-    def __init__(self, similarity_threshold: float = 0.50):
+    def __init__(self, similarity_threshold: float = RETRIEVAL_SIMILARITY_THRESHOLD):
         """Initialize retriever with OpenAI and Supabase clients.
 
         Args:
             similarity_threshold: Minimum cosine similarity (0-1) for results.
-                Default 0.50 balances precision and recall for diverse queries.
-                Lower (0.4-0.45) for even broader results.
-                Higher (0.60+) for stricter matching.
-
-        Why 0.50:
-        - Lowered from 0.60 to 0.50 to improve recall with current KB content
-        - Current KB has code snippets which score lower on semantic similarity
-        - "How does this product work?" has embedding variations (0.48-0.70 depending on wording)
-        - Captures semantically similar queries without requiring exact phrasing
-        - Trade-off: Slight increase in false positives, but better user experience
+                Defaults to RETRIEVAL_SIMILARITY_THRESHOLD — the one permissive
+                recall pass. Quality control is validate_grounding's
+                GROUNDING_GATE_THRESHOLD gate, not a stricter retrieval floor.
+                Do not reintroduce a different default here: two numbers
+                claiming to be the threshold is how the old 0.50/0.7 defaults
+                came to contradict the constants module.
         """
         self.similarity_threshold = similarity_threshold
-        self.openai_client = OpenAI(api_key=supabase_settings.api_key)
+        self.openai_client = OpenAI(api_key=supabase_settings.openai_api_key)
         self.supabase_client = get_supabase_client()
 
         # Embedding model configuration (EMBEDDING_MODEL env var;
@@ -466,7 +462,7 @@ class PgVectorRetriever:
 # Global retriever instance (for backward compatibility)
 _retriever = None
 
-def get_retriever(similarity_threshold: float = 0.7) -> PgVectorRetriever:
+def get_retriever(similarity_threshold: float = RETRIEVAL_SIMILARITY_THRESHOLD) -> PgVectorRetriever:
     """Get or create global retriever instance.
 
     Why global instance:

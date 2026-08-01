@@ -67,6 +67,6 @@ def extract_entities(state: ConversationState) -> ConversationState:
         state["entities"] = entities
 
         # DEBUG: Log outgoing state
-        logger.info(f"🔍 Entity extraction END: entities={entities}")
+        logger.debug(f"Entity extraction complete: {entities}")
 
     return state

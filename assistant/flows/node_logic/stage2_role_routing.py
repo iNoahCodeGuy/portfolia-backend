@@ -146,6 +146,25 @@ _ROLE_SELECTION_MAP = {
 }
 
 
+def normalize_role(role: str) -> str:
+    """Map anything role-shaped onto the canonical role_mode vocabulary.
+
+    Accepts a role_mode key, a display name, or a legacy pre-refactor role
+    name. Modules outside the pipeline hold whichever form they were handed;
+    routing them all through here is what keeps a capability check from
+    silently comparing a display name against a role_mode and never matching.
+    """
+    if not role:
+        return ROLE_EXPLORER
+    candidate = role.strip().lower()
+    if candidate in ROLE_MODES:
+        return candidate
+    normalized = _ROLE_ALIASES.get(candidate, candidate.replace(" ", "_"))
+    if normalized.startswith("hiring_manager"):
+        normalized = ROLE_EXPLORER
+    return normalized if normalized in ROLE_MODES else ROLE_EXPLORER
+
+
 def classify_role_mode(state: ConversationState) -> ConversationState:
     """Route to welcome message based on button click or text input.
 

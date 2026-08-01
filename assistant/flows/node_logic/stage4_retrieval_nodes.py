@@ -95,49 +95,6 @@ def _clean_chunk_qa_format(content: str) -> str:
     return result if result else content
 
 
-def _extract_mentioned_files(chat_history: List[Dict]) -> List[str]:
-    """Extract code file paths mentioned in previous conversation turns.
-
-    This function identifies files that were discussed in previous turns,
-    enabling hierarchical context selection that prioritizes mentioned files.
-
-    Args:
-        chat_history: List of message dicts with 'role' and 'content' keys
-
-    Returns:
-        List of unique file paths mentioned in conversation
-
-    Example:
-        >>> chat_history = [
-        ...     {"role": "user", "content": "show me retrieval_nodes.py"},
-        ...     {"role": "assistant", "content": "Here's retrieval_nodes.py..."}
-        ... ]
-        >>> _extract_mentioned_files(chat_history)
-        ['retrieval_nodes.py']
-    """
-    mentioned_files = []
-    for msg in chat_history:
-        # Extract content from messages (support both dict format and LangGraph message objects)
-        if isinstance(msg, dict):
-            content = msg.get("content", "").lower()
-        elif hasattr(msg, "content"):
-            content = msg.content.lower() if hasattr(msg, "content") else ""
-        else:
-            content = ""
-        # Extract file paths from mentions (e.g., "retrieval_nodes.py", "stage4_retrieval")
-        file_patterns = [
-            r'([a-z_]+\.py)',  # Python files
-            r'(stage\d+_[a-z_]+)',  # Stage modules
-            r'(assistant/[a-z_/]+\.py)',  # Full paths
-            r'([a-z_]+_nodes\.py)',  # Node files
-            r'([a-z_]+_retriever\.py)',  # Retriever files
-        ]
-        for pattern in file_patterns:
-            matches = re.findall(pattern, content)
-            mentioned_files.extend(matches)
-    return list(set(mentioned_files))  # Deduplicate
-
-
 def _extract_topic_words(query: str) -> List[str]:
     """Extract key topic words from a query (excluding stop words).
 
@@ -197,42 +154,6 @@ def _check_chunk_relevance(chunks: List[Dict], query: str) -> bool:
     return False
 
 
-def _build_retrieval_hints(active_subcategories: List[str]) -> List[str]:
-    """Map active technical subcategories to preferred retrieval sources.
-
-    This helper translates user interest signals into concrete KB/code targets:
-    - stack_depth → technical_kb.csv (framework/library choices)
-    - architecture_depth → architecture_kb.csv + conversation_flow.py
-    - data_pipeline_depth → pgvector_retriever.py + RAG docs
-    - state_management_depth → conversation_state.py + state patterns
-
-    Args:
-        active_subcategories: List of subcategory names (without "_score" suffix)
-
-    Returns:
-        List of retrieval source hints (KB names, file patterns)
-
-    Example:
-        >>> _build_retrieval_hints(["stack_depth", "architecture_depth"])
-        ["technical_kb.csv", "architecture_kb.csv", "conversation_flow.py"]
-    """
-    hints = []
-
-    if "stack_depth" in active_subcategories:
-        hints.extend(["technical_kb.csv", "requirements.txt", "imports_kb.csv"])
-
-    if "architecture_depth" in active_subcategories:
-        hints.extend(["architecture_kb.csv", "conversation_flow.py", "system design"])
-
-    if "data_pipeline_depth" in active_subcategories:
-        hints.extend(["pgvector_retriever.py", "rag_engine.py", "RAG pipeline", "retrieval"])
-
-    if "state_management_depth" in active_subcategories:
-        hints.extend(["conversation_state.py", "conversation_nodes.py", "LangGraph state"])
-
-    return hints
-
-
 def retrieve_chunks(state: ConversationState, rag_engine: RagEngine, top_k: int = 4) -> Dict[str, Any]:
     """Retrieve relevant KB chunks using RAG engine (pgvector) with subcategory boosting.
 
@@ -285,26 +206,15 @@ def retrieve_chunks(state: ConversationState, rag_engine: RagEngine, top_k: int 
         state["retrieval_metadata"] = {"error": "no_query"}
         return state
 
-    metadata = state.setdefault("analytics_metadata", {})
-
-    # Extract active technical subcategories for retrieval hints
-    active_subcats = metadata.get("technical_subcategories", [])
-
-    # Build retrieval hints for targeted source selection
-    retrieval_hints = _build_retrieval_hints(active_subcats)
-    if retrieval_hints:
-        metadata["retrieval_source_hints"] = retrieval_hints
-        logger.info("Retrieval targeting: %s", ", ".join(retrieval_hints))
-
-    # Hierarchical context selection: extract mentioned files from conversation
-    chat_history = state.get("chat_history", [])
-    mentioned_files = _extract_mentioned_files(chat_history) if chat_history else []
-    if mentioned_files:
-        metadata["mentioned_files"] = mentioned_files
-        logger.debug(f"Files mentioned in conversation: {mentioned_files}")
+    # Named `analytics` rather than `metadata`: the loop below binds a local
+    # `metadata` per chunk, and the previous shared name meant retrieval_count
+    # and avg_similarity were written into the last chunk's metadata dict
+    # instead of analytics.
+    analytics = state.setdefault("analytics_metadata", {})
 
     # Adaptive top_k based on conversation length and query complexity
     # Later turns need more context to build on previous discussion
+    chat_history = state.get("chat_history", [])
     original_top_k = top_k
     if len(chat_history) >= 6:  # 3+ turns
         top_k = min(8, top_k + 2)  # More context for later turns
@@ -313,11 +223,7 @@ def retrieve_chunks(state: ConversationState, rag_engine: RagEngine, top_k: int 
         top_k = max(3, top_k - 1)  # Less context for early turns
         logger.debug(f"Decreased top_k from {original_top_k} to {top_k} (early turn)")
 
-    # File-level prioritization for code-related queries
     query_lower = query.lower()
-    if "code" in query_lower or "retrieval" in query_lower or "implementation" in query_lower:
-        metadata["file_priority"] = True  # Boost codebase chunks
-        logger.debug("File priority enabled for code-related query")
 
     # Determine if personality context would add value
     role = state.get("role", "")
@@ -329,15 +235,12 @@ def retrieve_chunks(state: ConversationState, rag_engine: RagEngine, top_k: int 
 
     # Track personality usage in analytics
     if include_personality:
-        metadata["has_personality_context"] = True
+        analytics["has_personality_context"] = True
         logger.debug("Including personality context in retrieval")
 
     with create_custom_span("retrieve_chunks", {
         "query": query[:120],
         "top_k": top_k,
-        "active_subcategories": active_subcats,
-        "source_hints": retrieval_hints,
-        "mentioned_files": mentioned_files,
         "include_personality": include_personality
     }):
         try:
@@ -391,7 +294,7 @@ def retrieve_chunks(state: ConversationState, rag_engine: RagEngine, top_k: int 
                     scores.append(similarity if isinstance(similarity, (int, float)) else 0.0)
 
             state["retrieval_scores"] = scores
-            metadata["retrieval_count"] = len(normalized)
+            analytics["retrieval_count"] = len(normalized)
 
             # Boost career_kb chunks for background/career queries
             # This ensures queries about Noah's background prioritize career_kb over personality_kb
@@ -416,7 +319,7 @@ def retrieve_chunks(state: ConversationState, rag_engine: RagEngine, top_k: int 
 
             if scores:
                 avg_similarity = sum(scores) / len(scores)
-                metadata["avg_similarity"] = round(avg_similarity, 3)
+                analytics["avg_similarity"] = round(avg_similarity, 3)
                 logger.info(
                     "Retrieved %s chunks, avg_similarity=%.3f",
                     len(state["retrieved_chunks"]),
@@ -502,7 +405,7 @@ def retrieve_chunks(state: ConversationState, rag_engine: RagEngine, top_k: int 
 
                 state["retrieved_chunks"] = diversified
                 state["retrieval_scores"] = [c.get("similarity", 0.0) for c in diversified]
-                metadata["post_rank_count"] = len(diversified)
+                analytics["post_rank_count"] = len(diversified)
 
                 if len(diversified) < len(normalized):
                     logger.info("Deduplicated %d → %d chunks", len(normalized), len(diversified))
@@ -511,7 +414,7 @@ def retrieve_chunks(state: ConversationState, rag_engine: RagEngine, top_k: int 
                 if not _check_chunk_relevance(diversified, query):
                     logger.warning(f"Retrieved chunks don't match query topic: {query[:50]}")
                     state["retrieval_topic_mismatch"] = True
-                    metadata["retrieval_topic_mismatch"] = True
+                    analytics["retrieval_topic_mismatch"] = True
 
         except Exception as e:
             logger.error(
@@ -522,7 +425,7 @@ def retrieve_chunks(state: ConversationState, rag_engine: RagEngine, top_k: int 
             )
             state["retrieved_chunks"] = []
             state["retrieval_scores"] = []
-            metadata["retrieval_error"] = str(e)
+            analytics["retrieval_error"] = str(e)
 
     return state
 

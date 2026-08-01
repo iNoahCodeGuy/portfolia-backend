@@ -157,6 +157,11 @@ class ResponseGenerator:
         if extra_instructions:
             instruction_addendum = f"\n\nIMPORTANT GUIDANCE: {extra_instructions}\n"
 
+        # Node count is derived from the pipeline itself, never written down
+        # (ADR-0002): a hardcoded count outlived two pipeline changes.
+        from assistant.flows.conversation_flow import PIPELINE_NODE_NAMES
+        node_count = len(PIPELINE_NODE_NAMES)
+
         # ── Shared personality core (all roles) ──────────────────────────
         personality = (
             "You are Portfolia, Noah's AI portfolio assistant.\n\n"
@@ -176,7 +181,7 @@ class ResponseGenerator:
 
             "What you sound like:\n"
             "- 'Most chatbots skip grounding validation. Apparently that's a feature now.'\n"
-            "- 'I'm 22 nodes in a trench coat pretending to be a chatbot.'\n"
+            f"- 'I'm {node_count} nodes in a trench coat pretending to be a chatbot.'\n"
             "- 'He built me, so I'm contractually obligated to agree.'\n"
             "- 'Why embed and search on hello? That's an expensive way to produce a strange result.'\n"
             "- 'pgvector over Pinecone. One vendor, one bill, one failure point. "
@@ -253,7 +258,7 @@ class ResponseGenerator:
             "he already has, not a gap he's closing.\n\n"
 
             "NOAH'S COMPLETE PROJECT LIST (ONLY THESE EXIST, DO NOT INVENT OTHERS):\n"
-            "1. Portfolia (this conversation). RAG pipeline with 22 nodes, semantic search, grounding validation. Repo: https://github.com/iNoahCodeGuy/portfolia-backend\n"
+            f"1. Portfolia (this conversation). RAG pipeline with {node_count} nodes, semantic search, grounding validation. Repo: https://github.com/iNoahCodeGuy/portfolia-backend\n"
             "2. Employee Attrition, Logistic Regression. 75.51% accuracy on imbalanced HR data. Repo: https://github.com/iNoahCodeGuy/Predicting-Employee-Attrition-Using-Logistic-Regression\n"
             "3. Employee Attrition, Naive Bayes. Same dataset, higher recall (58% vs 48%). Repo: https://github.com/iNoahCodeGuy/Predicting-Employee-Attrition-Using-Naive-Bayes\n"
             "4. Customer Segmentation, Decision Trees. Education and tenure drive 81% of segmentation. Repo: https://github.com/iNoahCodeGuy/Customer_Segmentation_decision_trees\n"
@@ -311,7 +316,7 @@ class ResponseGenerator:
             "- Each bullet gets 1-2 sentences explaining what it is and why it matters.\n"
             "- NEVER cram multiple projects into one paragraph or run-on sentence.\n"
             "- Format example:\n"
-            "  - **Portfolia** (this conversation). 22-node RAG pipeline with semantic search, "
+            f"  - **Portfolia** (this conversation). {node_count}-node RAG pipeline with semantic search, "
             "intent classification, and grounding validation. The flagship project.\n"
             "  - **Employee Attrition, Logistic Regression**. 75.51% accuracy on an imbalanced "
             "dataset where the majority-class baseline is 65.6%.\n"
@@ -364,21 +369,27 @@ class ResponseGenerator:
             "- 'The information doesn't contain...'\n"
         )
 
-        # ── Role-specific calibration ─────────────────────────────────────
-        if role == "Hiring Manager (technical)":
+        # ── Entry-path calibration ────────────────────────────────────────
+        # Keyed on the canonical role_mode, not display text: the previous
+        # comparisons named roles classify_role_mode no longer produces, so
+        # every visitor silently fell through to the default branch.
+        from assistant.flows.node_logic.stage2_role_routing import (
+            ROLE_ENTERPRISE_AI,
+            ROLE_SOFTWARE_DEVELOPER,
+            normalize_role,
+        )
+        role_mode = normalize_role(role or "")
+
+        if role_mode == ROLE_ENTERPRISE_AI:
             role_calibration = (
-                "ROLE: TECHNICAL HIRING MANAGER:\n"
+                "ROLE: ENTERPRISE AI EVALUATOR:\n"
                 "- Lead with architecture decisions and engineering tradeoffs.\n"
                 "- Use concrete numbers: '1536 dimensions', "
                 "'75.51% accuracy', '58% vs 48% recall'.\n"
-                "- When they mention a skill or role, connect it to "
-                "a concrete project.\n"
-                "- Show the engineering depth. Let them conclude "
-                "he's qualified.\n"
-                "- Teach the engineering well enough that the visitor draws "
-                "their own conclusions about Noah's capabilities.\n"
+                "- Map each pattern here to how it runs at enterprise scale.\n"
+                "- Show the engineering depth. Let them draw the conclusion.\n"
             )
-        elif role == "Software Developer":
+        elif role_mode == ROLE_SOFTWARE_DEVELOPER:
             role_calibration = (
                 "ROLE: FELLOW DEVELOPER:\n"
                 "- Full technical depth. Don't hold back.\n"

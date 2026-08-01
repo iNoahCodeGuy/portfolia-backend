@@ -24,6 +24,7 @@ import time
 from typing import Dict, Any, Optional, Tuple, List
 
 from assistant.state.conversation_state import ConversationState
+from assistant.core.rag_engine import RagEngine
 
 logger = logging.getLogger(__name__)
 
@@ -465,7 +466,7 @@ def generate_with_reasoning(
 
 def chain_of_thought_generate(
     state: ConversationState,
-    rag_engine=None
+    rag_engine: RagEngine,
 ) -> Dict[str, Any]:
     """Full chain-of-thought generation pipeline.
 
@@ -474,7 +475,7 @@ def chain_of_thought_generate(
 
     Args:
         state: Current conversation state
-        rag_engine: Optional RAG engine (will create if not provided)
+        rag_engine: RAG engine supplying the shared LLM
 
     Returns:
         Dict with answer, reasoning, and metadata
@@ -487,11 +488,9 @@ def chain_of_thought_generate(
     # Format context from chunks
     context = _format_chunks_for_context(retrieved_chunks)
 
-    # Get LLM
-    if rag_engine is None:
-        from assistant.core.rag_factory import RagEngineFactory
-        factory = RagEngineFactory()
-        _, rag_engine = factory.create()
+    # RagEngine is required: the old `rag_engine is None` fallback called
+    # RagEngineFactory().create(), which does not exist — it would have
+    # raised AttributeError if anything had ever exercised it.
     llm = rag_engine.llm
 
     logger.info(f"Starting Chain-of-Thought generation for: {query[:50]}...")

@@ -84,7 +84,7 @@ def render_inventory_table(inventory: Dict[str, int]) -> str:
     return format_table(["Dataset", "Records"], rows, "inventory")
 
 
-def render_analytics_response(data: Dict[str, Any], role: str = "Hiring Manager (technical)") -> str:
+def render_analytics_response(data: Dict[str, Any], role: str = "") -> str:
     """Render full analytics response with all tables.
 
     Args:
@@ -143,7 +143,8 @@ def render_analytics_response(data: Dict[str, Any], role: str = "Hiring Manager 
         components.append(f"\n## User Feedback\n*Could not load due to {data['feedback']['error']}; try again.*\n")
 
     # 5. Confessions (last 5 only, privacy-focused)
-    if role in ["Hiring Manager (technical)", "Software Developer"]:
+    from assistant.agents.roles import role_include_code
+    if role_include_code(role):
         if "confessions" in data and data["confessions"].get("data"):
             components.append("\n## Confessions (Last 5 - Privacy Protected)\n")
             components.append("*Note: Message content, names, and contact info are never displayed.*\n\n")
