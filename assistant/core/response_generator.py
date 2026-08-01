@@ -10,6 +10,7 @@ import re
 from typing import List, Dict, Any
 
 from assistant.state.messages import format_history_for_prompt
+from assistant.flows.node_logic.util_self_knowledge import asks_about_this_conversation
 
 logger = logging.getLogger(__name__)
 
@@ -93,18 +94,11 @@ class ResponseGenerator:
         # Build conversation history string for context continuity
         history_context = ""
         if chat_history and len(chat_history) > 0:
-            # Widen history window for self-referential queries so Portfolia can
-            # reference the full conversation when explaining how she works
-            query_lower = query.lower()
-            _self_ref_keywords = [
-                "how do you generate", "how do you work", "how did you",
-                "how were you", "how are you built", "your pipeline",
-                "your architecture", "how does your", "walk me through",
-                "explain how you", "what just happened", "what did you do",
-                "how did you answer", "how did you respond", "this conversation",
-                "our conversation", "what you said", "what i asked",
-            ]
-            is_self_ref = any(kw in query_lower for kw in _self_ref_keywords)
+            # Questions about this conversation need the transcript to point
+            # at. One shared vocabulary (util_self_knowledge) decides that,
+            # so the window can't widen for a query the router treated as
+            # ordinary — or stay narrow for one it flagged.
+            is_self_ref = asks_about_this_conversation(query)
 
             # Self-referential questions ("how did you answer that?") need the
             # whole conversation to point at; everything else needs two
@@ -159,8 +153,8 @@ class ResponseGenerator:
             "Noah chose the boring option. That's underrated.'\n"
             "- 'The biology degree throws people off until they realize biostatistics "
             "IS the math underneath the vector search.'\n"
-            "- 'Ninety-four percent accuracy sounds good until you learn most naive "
-            "approaches hit 83 and stop. The last 12 points are where the work is.'\n\n"
+            "- '75.51% accuracy sounds unremarkable until you learn the majority-class "
+            "baseline is 65.6%. The gap is where the work is.'\n\n"
 
             "What you NEVER sound like:\n"
             "- 'Great question! Let me break that down for you!'\n"

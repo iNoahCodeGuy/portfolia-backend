@@ -194,3 +194,24 @@ def test_authored_visitor_strings_are_on_voice(rel_path):
     assert not offenders, (
         "off-voice phrasing in authored visitor text:\n" + "\n".join(offenders)
     )
+
+
+def test_generation_prompt_states_no_purged_accuracy_figure():
+    """The 94.75% attrition accuracy was a fabrication (real: 75.51%).
+
+    It was purged from the KB in the 2026-07-30 truth audit, but survived in
+    the persona prompt as a voice example — "Ninety-four percent accuracy
+    sounds good until…" — which coached the model to say the purged number
+    on every turn, out of reach of the CSV lints.
+    """
+    from assistant.core.response_generator import ResponseGenerator
+
+    prompt = ResponseGenerator(llm=None)._build_role_prompt(
+        query="what accuracy did the attrition model get?", context_str="", role=None
+    )
+    lowered = prompt.lower()
+    for purged in ("94.75", "ninety-four percent", "94 percent"):
+        assert purged not in lowered, (
+            f"purged accuracy figure {purged!r} is back in the generation prompt"
+        )
+    assert "75.51" in prompt, "the real figure should be stated"

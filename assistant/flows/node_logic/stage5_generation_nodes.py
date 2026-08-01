@@ -474,48 +474,6 @@ def _should_use_teaching_style(state: ConversationState) -> bool:
     return (is_explanation_query and depth_level >= 2) or is_deep_dive or is_architecture or is_technical
 
 
-def _assess_query_complexity(query: str, chat_history: List[Dict], retrieved_chunks: List[Dict]) -> str:
-    """Assess query complexity for model routing.
-
-    This function evaluates query complexity to route simple queries to faster models
-    and complex queries to more capable models, optimizing both cost and latency.
-
-    Args:
-        query: User query
-        chat_history: Previous conversation turns
-        retrieved_chunks: Retrieved context chunks
-
-    Returns:
-        "simple" | "medium" | "complex"
-    """
-    query_lower = query.lower()
-    word_count = len(query.split())
-
-    # Self-knowledge queries about Portfolia's own architecture are never "simple"
-    # — they require the system prompt's self-knowledge section to answer well
-    self_knowledge_keywords = [
-        "built", "retrieval", "pipeline", "architecture", "rag", "langgraph",
-        "pgvector", "embedding", "vector", "node", "generation", "how do you work",
-        "how does your", "how were you", "tech stack", "supabase",
-    ]
-    if any(kw in query_lower for kw in self_knowledge_keywords):
-        return "medium"
-
-    # Simple: Short queries, menu selections, greetings
-    if word_count <= 5 or query_lower in ["1", "2", "3", "4"]:
-        return "simple"
-
-    # Complex: Long queries, architecture questions, deep dives
-    complex_keywords = ["explain", "walk through", "architecture", "how does", "system design", "show me"]
-    if word_count > 15 or any(kw in query_lower for kw in complex_keywords):
-        # Additional check: conversation depth
-        if len(chat_history) >= 4:  # Multiple turns = likely deep dive
-            return "complex"
-
-    # Medium: Everything else
-    return "medium"
-
-
 def select_model_for_task(state: ConversationState) -> Optional[str]:
     """Select a model override for generation.
 

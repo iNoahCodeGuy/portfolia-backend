@@ -26,6 +26,7 @@ import os
 
 from assistant.state.conversation_state import ConversationState
 from assistant.state.messages import last_assistant_message, user_messages
+from assistant.flows.node_logic.util_self_knowledge import is_self_referential
 
 # ── Capture-flow API (assistant/flows/capture) ───────────────────────────
 # Only what this module's own routing logic calls. Other modules import the
@@ -601,39 +602,9 @@ def _check_self_referential(state: ConversationState, query: str) -> Conversatio
     query_lower = query.lower().strip()
     # ── Self-referential query detection ────────────────────────────────
     # Queries about Portfolia itself ("tell me about you", "your architecture")
-    # should route to knowledge_query with skip_rag=False so the self-knowledge
-    # injection in stage4's handle_grounding_gap() can provide the answer.
-    _self_referential_markers = [
-        "about you", "about yourself", "tell me about you", "explain yourself",
-        "your architecture", "your pipeline", "your design", "your system",
-        "your tech stack", "your retrieval", "your generation", "your nodes",
-        "how were you", "how are you built", "how do you work", "how do you",
-        "how you work", "how you were built", "how this works", "how does this work",
-        "what are you", "who are you", "who built you", "what powers you",
-        "describe yourself", "introduce yourself",
-        # Personality / behavior / decision-making questions
-        "your personality", "your voice", "your tone", "designed after",
-        "who designed", "your behavior", "why don't you", "why aren't you",
-        "your style", "how do you decide", "your purpose", "what are you for",
-        # Meta questions about Portfolia's conversational behavior
-        "shouldn't you", "shouldnt you", "why don't you ask",
-        "why aren't you asking", "ask me", "ask about me",
-        "do you care", "do you even care", "you should ask",
-        "aren't you going to ask", "aren't you curious",
-        "why haven't you", "why havent you",
-        # Data handling / privacy questions
-        "collect my data", "collect my information", "collect data",
-        "what data", "my data", "my information",
-        "do you collect", "do you track", "do you store",
-        "privacy", "cookies", "tracking",
-        "what do you store", "what do you collect",
-        "are you going to collect", "store my data",
-    ]
-    _self_referential_exact = {"you", "yourself", "portfolia"}
-    query_stripped = query_lower.rstrip("?!., ")
-    if query_stripped in _self_referential_exact or any(
-        marker in query_lower for marker in _self_referential_markers
-    ):
+    # route to knowledge_query with skip_rag=False so stage 4's self-knowledge
+    # injection can supply the context.
+    if is_self_referential(query_lower):
         logger.info(f"Self-referential query detected — routing to knowledge_query: {query}")
         state["message_intent"] = "knowledge_query"
         state["skip_rag"] = False

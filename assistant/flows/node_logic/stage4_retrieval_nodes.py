@@ -39,6 +39,7 @@ from assistant.retrieval.retrieval_constants import (
     RETRIEVAL_SIMILARITY_THRESHOLD,
 )
 from assistant.utils.personality_injection import should_include_personality
+from assistant.flows.node_logic.util_self_knowledge import mentions_own_architecture
 
 logger = logging.getLogger(__name__)
 
@@ -706,47 +707,12 @@ def handle_grounding_gap(state: ConversationState) -> ConversationState:
     # state's query fields are empty; continuations are covered by the state
     # side, which carries the expanded query ("yes" → "Go deeper on: …").
     _sk_query_lower = (_sk_query_from_state or _sk_query_from_history).lower()
-    # NOTE: The is_self_referential flag (set in stage1) is the primary path for
-    # "tell me about you", "how do you work", etc. This keyword fallback only
-    # catches queries the flag misses. Keywords must be SPECIFIC to Portfolia's
-    # architecture — broad words like "built", "error", "github" match normal
-    # project/career queries and cause false-positive self-knowledge injection.
-    self_knowledge_keywords = [
-        # Architecture-specific terms (unlikely in normal project queries)
-        "retrieval pipeline", "pipeline architecture", "rag pipeline",
-        "langgraph", "pgvector", "embedding model", "vector search",
-        "22 node", "22-node", "node pipeline",
-        "how do you work", "how you work", "how you were built", "how this works",
-        "how does your", "how were you built", "how are you built",
-        "how does this assistant", "how does this chatbot", "how does portfolia",
-        "what model do you use", "which model", "your tech stack",
-        "supabase", "intent classification",
-        "similarity threshold", "hallucination check", "grounding validation",
-        "crush flow", "crush state machine",
-        "how do you handle error", "graceful degradation",
-        "self-knowledge", "self knowledge", "bounded memory",
-        "stage 1", "stage 2", "stage 3", "stage 4", "stage 5", "stage 6", "stage 7",
-        "tell me about your pipeline", "explain your architecture",
-        # Self-referential markers (belt-and-suspenders with stage1)
-        "about you", "about yourself", "tell me about you", "yourself",
-        "who are you", "what are you", "describe yourself", "explain yourself",
-        "your design", "your system",
-        # Personality / behavior questions
-        "your personality", "your voice", "your tone", "who designed you",
-        "your behavior", "why don't you", "why aren't you", "your style",
-        "how do you decide", "your purpose", "what are you for",
-        # Meta / limitations questions
-        "your limitation", "your limitations", "what can't you do",
-        "what cant you do", "what are you bad at", "what don't you know",
-        "what dont you know", "what can you not do",
-        # Data handling / privacy questions
-        "your data", "my data", "collect data", "store data", "track data",
-        "my information", "do you collect", "do you track", "do you store",
-        "what data do you", "what information do you",
-        "what do you store", "what do you collect", "what do you track",
-        "privacy", "cookies",
-    ]
-    if any(kw in _sk_query_lower for kw in self_knowledge_keywords):
+    # The is_self_referential flag (set in stage1) is the primary path.
+    # This keyword fallback catches queries that name Portfolia's machinery
+    # without addressing her directly ("what similarity threshold?").
+    # Both questions are answered by one vocabulary in util_self_knowledge,
+    # so the fallback can no longer drift away from the routing decision.
+    if mentions_own_architecture(_sk_query_lower):
         logger.info(
             f"🧠 Self-knowledge query detected (keyword match): '{_sk_query_lower[:60]}' — "
             f"injecting self-knowledge chunk"
