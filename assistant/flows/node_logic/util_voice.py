@@ -264,6 +264,22 @@ def _strip_menu_endings(text: str) -> str:
                 logger.debug("Menu ending IS the entire text — keeping as-is")
                 return text
 
+    # Last resort: a ", or <verb>" tail that never reached a sentence
+    # boundary, e.g. "…the attrition model, or would you rather see the code".
+    # Cut at the comma. Guarded on a minimum surviving length so a short
+    # answer that IS the offer is left alone rather than emptied.
+    trailing_or = re.search(
+        r',\s+or\s+(?:want|would|shall|should|I can|hear|see)\b',
+        stripped[-300:],
+        re.IGNORECASE,
+    )
+    if trailing_or:
+        cut = max(0, len(stripped) - 300) + trailing_or.start()
+        trimmed = stripped[:cut].rstrip()
+        if len(trimmed) > 50:
+            logger.debug("Trailing ', or' menu stripped: '%s'", stripped[cut:cut + 80])
+            return trimmed
+
     logger.debug("_strip_menu_endings: NO match in last sentences: '%s'", stripped[-80:])
     return text
 

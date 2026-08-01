@@ -129,9 +129,11 @@ def format_code_snippet(
 
     code_block = f"```{language}\n{code}\n```"
 
-    footer = "Would you like to see the enterprise variant, test coverage, or the full file?"
-
-    return "\n".join(header_lines + ["", code_block, "", footer])
+    # No closing question. Endings are owned by the discovery hook — a menu
+    # emitted here would be stripped downstream anyway, and content blocks
+    # that manufacture the pattern the voice gate exists to remove are how
+    # producer and eraser ended up fighting across three pipeline stages.
+    return "\n".join(header_lines + ["", code_block])
 
 
 def format_import_explanation(
@@ -206,9 +208,7 @@ Finally, I store the query, answer, latency, and token counts to Supabase. That'
 
 The whole thing runs as {_phrase(report.node_count, "{value} nodes", "a sequence of nodes")}. {_latency_sentence(report)}
 
-I don't track cost per query, so I can't give you that one — it isn't measured, and I'd rather say so than invent it.
-
-Would you like me to show the actual SQL query I run for vector search, or explain how the grounding system prevents hallucinations?"""
+I don't track cost per query, so I can't give you that one — it isn't measured, and I'd rather say so than invent it."""
 
 
 def pgvector_query_example() -> str:
@@ -330,9 +330,7 @@ pytest, hermetic by default — the suite runs with no network and no API keys, 
 🚀 Observability
 LangSmith traces LLM calls. Supabase tables record each turn's latency and outcome, which is where the numbers I quote about myself come from. {_latency_sentence(report)}
 
-I don't have cost-per-query or scaling projections for you — nothing measures them, and made-up figures are worse than none.
-
-Want to see the actual code for any of these components?"""
+I don't have cost-per-query or scaling projections for you — nothing measures them, and made-up figures are worse than none."""
 
 
 # architecture_snapshot() was also deleted. The ticket dispositioned it

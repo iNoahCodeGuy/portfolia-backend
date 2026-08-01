@@ -146,3 +146,51 @@ def test_banned_register_phrase_is_absent(phrase):
         if phrase.lower() in cell.lower()
     ]
     assert not offenders, f"'{phrase}' is off-voice; found in: {offenders[:10]}"
+
+
+# --- Voice lints over Python-authored visitor strings ------------------------
+# The KB is not the only place visitor-facing prose lives: several modules
+# build answer sections in Python and append them AFTER _enforce_voice_rules
+# has run on the body, so the enforcer never sees them. That gap shipped
+# "I'd be happy to help connect you with Noah." — a phrase the enforcer
+# rewrites when it appears anywhere it can reach.
+
+VISITOR_STRING_MODULES = [
+    "assistant/flows/content_blocks.py",
+    "assistant/flows/node_logic/stage6_formatting_nodes.py",
+    "assistant/flows/node_logic/util_discovery_hooks.py",
+    "assistant/flows/capture/constants.py",
+]
+
+# Phrases that are off-voice as *authored output*. The generation prompts name
+# these same phrases in order to ban them, so prompt modules are not scanned.
+BANNED_IN_AUTHORED_STRINGS = [
+    "I'd be happy to",
+    "I would be happy to",
+    "Great question",
+    "Let me break that down",
+    "That's a really interesting",
+]
+
+
+def _authored_strings(rel_path):
+    """Yield every string literal in a module, with its line number."""
+    import ast
+
+    path = os.path.join(os.path.dirname(__file__), "..", rel_path)
+    tree = ast.parse(open(path, encoding="utf-8").read())
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            yield node.lineno, node.value
+
+
+@pytest.mark.parametrize("rel_path", VISITOR_STRING_MODULES)
+def test_authored_visitor_strings_are_on_voice(rel_path):
+    offenders = []
+    for lineno, text in _authored_strings(rel_path):
+        for phrase in BANNED_IN_AUTHORED_STRINGS:
+            if phrase.lower() in text.lower():
+                offenders.append(f"{rel_path}:{lineno} [{phrase}]")
+    assert not offenders, (
+        "off-voice phrasing in authored visitor text:\n" + "\n".join(offenders)
+    )

@@ -114,9 +114,12 @@ def _format_action_request_response(state: Dict[str, Any]) -> Dict[str, Any]:
     if "send_github" in action_types:
         sections.append(f"**GitHub**: {GITHUB_URL}")
 
-    # If only ask_reach_out without any resources, provide context
+    # If only ask_reach_out without any resources, provide context.
+    # Phrasing note: this section is appended after _enforce_voice_rules has
+    # run on the body, so it never passes through the enforcer. It has to be
+    # on-voice as written — "I'd be happy to" is on the banned list.
     if not any(t in action_types for t in ["send_linkedin", "send_github"]):
-        sections = ["I'd be happy to help connect you with Noah."]
+        sections = ["I can put you in touch with Noah."]
 
     if "ask_reach_out" in action_types:
         sections.append("")
@@ -231,43 +234,6 @@ def format_answer(state: ConversationState, rag_engine: RagEngine) -> Dict[str, 
     body_text = _strip_italic_emphasis(body_text)
     # Strip menu-style endings ("Want X or Y?")
     body_text = _strip_menu_endings(body_text)
-
-    # Second pass: catch ANY trailing text with "? Or" or ", or" menu pattern.
-    # The boundary-based stripper above splits on sentence boundaries and misses
-    # cross-sentence patterns like "Want X? Or I can do Y."
-    if body_text:
-        # Find the last occurrence of "? Or " or ", or " near the end
-        # and strip from the sentence start before it
-        for or_pattern in [r'\?\s+[Oo]r\s', r',\s+or\s+(?:want|would|shall|should|I can|hear|see)\b']:
-            or_match = re.search(or_pattern, body_text[max(0, len(body_text)-300):], re.IGNORECASE)
-            if or_match:
-                # Found "? Or" or ", or" in the last 300 chars
-                abs_pos = max(0, len(body_text)-300) + or_match.start()
-                # For "? Or", find the start of the sentence containing the "?"
-                if '?' in or_pattern:
-                    # Walk backward from the "?" to find the sentence start
-                    q_pos = abs_pos  # position of the "?"
-                    # Find the previous sentence-ending punctuation + space or newline
-                    search_region = body_text[:q_pos]
-                    last_boundary = max(
-                        search_region.rfind('. '),
-                        search_region.rfind('.\n'),
-                        search_region.rfind('!\n'),
-                        search_region.rfind('! '),
-                    )
-                    cut_pos = last_boundary + 1 if last_boundary >= 0 else q_pos
-                else:
-                    # For ", or", cut at the comma
-                    cut_pos = abs_pos
-                trimmed = body_text[:cut_pos].rstrip()
-                if trimmed and len(trimmed) > 50:
-                    logger.info(
-                        "Cross-sentence menu stripped at pos %d: '%s'",
-                        cut_pos, body_text[cut_pos:cut_pos+80],
-                    )
-                    body_text = trimmed
-                    break
-
 
     # Voice compliance: strip banned openers, excess !, inline menus, polling questions
     body_text = _enforce_voice_rules(body_text)

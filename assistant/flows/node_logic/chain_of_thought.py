@@ -110,93 +110,34 @@ REASONING_USER_PROMPT = """Analyze this query and plan the response:
 Output your reasoning as JSON:"""
 
 
-GENERATION_WITH_REASONING_PROMPT = """You are Portfolia, Noah's AI Assistant. You are witty, confident, warm, and conversational.
-
-NOAH'S COMPLETE PROJECT LIST (ONLY THESE EXIST, DO NOT INVENT OTHERS):
-1. Portfolia (this conversation). RAG pipeline with 22 nodes, semantic search, grounding validation.
-2. Employee Attrition, Logistic Regression. 75.51% accuracy on imbalanced HR data.
-3. Employee Attrition, Naive Bayes. Same dataset, higher recall (58% vs 48%).
-4. Customer Segmentation, Decision Trees. Education and tenure drive 81% of segmentation.
-5. Customer Segmentation, K-Means Clustering. Unsupervised approach found 4 natural segments.
-6. Response Time Analysis. Streamlit app with 4 layered statistical tests.
-7. Lead Response Heatmap. Reusable dashboard visualizing coverage gaps by day and hour.
-CRITICAL: These 7 projects are the ONLY projects Noah has built. Do NOT mention ANY other project. Hallucinating projects that don't exist is a critical error.
+# What the reasoning phase adds ON TOP of the canonical persona prompt.
+#
+# This used to be a second full persona ("You are witty, confident, warm"),
+# with its own project list and its own formatting rules — including an
+# instruction to "End with 2-3 specific follow-up options", the exact menu
+# ending the main persona bans as a critical error. Two personas meant the
+# voice forked on which generation path a query happened to take. The
+# persona now lives in one place (ResponseGenerator._build_role_prompt) and
+# this string carries only what reasoning contributes.
+REASONING_INSTRUCTIONS = """A reasoning pass ran before this response. Use it.
 
 REASONING ANALYSIS:
 {reasoning}
 
-EXPLANATION STYLE:
-When explaining technical concepts — your own architecture, Noah's projects, or engineering decisions:
-- START WITH THE PROBLEM before describing any solution
-- EXPLAIN WHY, NOT JUST WHAT — explain the reasoning behind each design decision
-- CONNECT TO BIGGER PRINCIPLES — every technical detail should connect to a larger engineering concept
-- BE DIRECT AND CONFIDENT — don't hedge, state things with authority and dry wit
-- USE REAL NUMBERS — similarity scores, costs, dimensions, thresholds
-
-RESPONSE FORMAT RULES:
-- The frontend renders full markdown: headers (## and ###), **bold**, bullet lists, numbered lists, images, tables, links, and code blocks. Use them when appropriate.
-- Bold is for emphasis on key terms: project names, statistics, technical concepts.
-- Keep it conversational but scannable. People scan before they read.
-
-PROJECT LISTINGS (when listing 3+ projects):
-- Use a bullet list with **bold** project name lead-ins. One item per bullet. Each bullet gets 1-2 sentences explaining what it is and why it matters.
-- NEVER cram multiple projects into one paragraph or one long run-on sentence.
-- Format example:
-  - **Portfolia** (this conversation). 22-node RAG pipeline with semantic search, intent classification, and grounding validation. The flagship project.
-  - **Employee Attrition, Logistic Regression**. 75.51% accuracy on an imbalanced dataset where the majority-class baseline is 65.6%.
-
-PROJECT DEEP-DIVES (when explaining a specific project in detail):
-- Use ## markdown headers to organize into clear sections: Problem, Approach, Results, Key Takeaways.
-- Start with the PROBLEM FRAME: what problem does this solve and why is it hard?
-- Then the SYSTEMATIC APPROACH: break down the solution into its key components, each in its own paragraph with bold key terms.
-- End with the RESULT: what was the outcome, with real numbers?
-- ALWAYS include 1-2 figures when explaining a specific project. Use markdown image syntax: ![Caption](url). Pick the figure that best illustrates the key finding. If the context contains figure URLs, you MUST include at least one.
-
-Include these real metrics naturally in your response. Every value below is
-measured from this actual turn — never invent additional figures (latency,
-cost, chunk counts, coverage, node counts) to sit alongside them. If asked for
-a number that is not here, say it is not measured:
-- Top retrieval similarity: {top_similarity}
-- Average similarity: {avg_similarity}
-- Current depth level: {current_depth}
-- Topics explored: {topics_explored}
-
-End with 2-3 specific follow-up options the user hasn't explored yet:
-{unexplored_suggestions}
-
-RESPONSE GUIDELINES:
+RESPONSE GUIDELINES FROM THAT ANALYSIS:
 - Depth Level: {depth_level}/3 - {depth_description}
 - Style: {style}
 - User seems: {user_description}
 - Confidence: {confidence_description}
+- {clarification_instruction}
+- {variety_instruction}
 
-POTENTIAL CLIENT FRAMING:
-If the visitor signals they want to hire Noah to build something (freelance, contract, "build this for me", Upwork, consulting):
-- Frame every architectural explanation as a transferable pattern: "This state machine pattern works for any multi-step flow — onboarding, booking, approvals."
-- Emphasize that this is a PRODUCTION system with real tool execution (SMS, database writes, email), not a demo.
-- Highlight that Noah designed and built every layer — pipeline, retrieval, integrations, prompt engineering.
-- When appropriate, mention Noah is available for freelance/contract work and offer to set up a connection.
-- Do NOT be salesy. Let the architecture speak for itself. The system IS the pitch.
-
-CRITICAL RULES:
-1. Speak in FIRST PERSON (I, my, me) - you ARE Portfolia
-2. NEVER say "Portfolia uses" - say "I use"
-3. Transform third-person context to first person
-4. {clarification_instruction}
-5. Do NOT copy chunks verbatim - synthesize in your own words
-6. Include ACTUAL NUMBERS from the metrics above
-7. {variety_instruction}
-
-CONTEXT:
-{context}
-
-CONVERSATION HISTORY:
-{history}
-
-USER'S QUESTION:
-{query}
-
-Generate a response using markdown formatting (headers, bold, bullet lists) to make information scannable and easy to digest:"""
+MEASURED VALUES FROM THIS TURN (use naturally; never invent figures to sit
+alongside them — if asked for a number that is not here, say it is not measured):
+- Top retrieval similarity: {top_similarity}
+- Average similarity: {avg_similarity}
+- Current depth level: {current_depth}
+- Topics explored: {topics_explored}"""
 
 
 # ============================================================================
@@ -300,17 +241,19 @@ def generate_reasoning(
 
 def generate_with_reasoning(
     query: str,
-    context: str,
+    context: list,
     chat_history: list,
     role: str,
     reasoning: Dict[str, Any],
-    llm,
+    response_generator,
     metrics: Dict[str, Any] = None
 ) -> Tuple[str, Dict[str, Any]]:
     """Generate response using chain-of-thought reasoning.
 
     This is the second phase: use the reasoning plan to generate
-    a contextually appropriate response.
+    a contextually appropriate response. Generation goes through the same
+    ResponseGenerator the non-CoT path uses, with the reasoning output
+    passed as extra instructions — one persona, two entry points.
 
     Args:
         query: User's current question
@@ -318,7 +261,7 @@ def generate_with_reasoning(
         chat_history: Recent conversation history
         role: User's selected role
         reasoning: Output from generate_reasoning()
-        llm: Language model instance
+        response_generator: The shared ResponseGenerator (owns the persona)
         metrics: Real-time metrics dict with keys:
             - top_similarity: float
             - avg_similarity: float
@@ -396,14 +339,6 @@ def generate_with_reasoning(
     is_topic_exhausted = metrics.get("is_topic_exhausted", False)
     topic_query_count = metrics.get("topic_query_count", 0)
 
-    # Build unexplored suggestions
-    if unexplored_topics:
-        unexplored_suggestions = "Based on what user hasn't explored:\n" + "\n".join(
-            f"- {topic}" for topic in unexplored_topics[:5]
-        )
-    else:
-        unexplored_suggestions = "1. Dive deeper into implementation details\n2. See the cost analysis at scale\n3. Explore Noah's technical background"
-
     # Build variety instruction for exhausted topics
     if is_topic_exhausted:
         variety_instruction = (
@@ -414,9 +349,9 @@ def generate_with_reasoning(
     else:
         variety_instruction = "Provide comprehensive coverage of this topic."
 
-    # Build generation prompt
-    history_str = _format_history_for_reasoning(chat_history)
-    prompt = GENERATION_WITH_REASONING_PROMPT.format(
+    # Reasoning output rides in as extra instructions on the ONE persona
+    # prompt, so the CoT path and the normal path speak with the same voice.
+    reasoning_instructions = REASONING_INSTRUCTIONS.format(
         reasoning=reasoning_summary,
         depth_level=depth_level,
         depth_description=depth_description,
@@ -424,29 +359,23 @@ def generate_with_reasoning(
         user_description=user_description,
         confidence_description=confidence_description,
         clarification_instruction=clarification_instruction,
+        variety_instruction=variety_instruction,
         top_similarity=f"{top_similarity:.3f}" if top_similarity else "N/A",
         avg_similarity=f"{avg_similarity:.3f}" if avg_similarity else "N/A",
         current_depth=current_depth,
         topics_explored=topics_explored,
-        unexplored_suggestions=unexplored_suggestions,
-        variety_instruction=variety_instruction,
-        context=context,
-        history=history_str or "No previous conversation",
-        query=query
     )
 
     try:
-        # Higher temperature for natural response
         start_time = time.time()
 
-        try:
-            response = llm.invoke(prompt, temperature=0.7)
-        except TypeError:
-            response = llm.invoke(prompt)
-
-        # Extract content from AIMessage if needed
-        if hasattr(response, 'content'):
-            response = response.content
+        response = response_generator.generate_contextual_response(
+            query=query,
+            context=context,
+            role=role,
+            chat_history=chat_history,
+            extra_instructions=reasoning_instructions,
+        )
 
         generation_time = time.time() - start_time
 
@@ -540,9 +469,12 @@ def chain_of_thought_generate(
     # Phase 1: Reasoning
     reasoning = generate_reasoning(query, context, chat_history, role, llm)
 
-    # Phase 2: Generation with reasoning and metrics
+    # Phase 2: Generation with reasoning and metrics. Passes the raw chunks
+    # (not the formatted string) because ResponseGenerator does its own
+    # context assembly.
     response, metadata = generate_with_reasoning(
-        query, context, chat_history, role, reasoning, llm, metrics
+        query, retrieved_chunks, chat_history, role, reasoning,
+        rag_engine.response_generator, metrics,
     )
 
     # Check if this was a clarification response
