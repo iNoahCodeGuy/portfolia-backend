@@ -21,6 +21,7 @@ import re
 from typing import Dict, Any, List, Optional
 
 from assistant.state.conversation_state import ConversationState
+from assistant.state.messages import count_user_messages
 from assistant.core.rag_engine import RagEngine
 from assistant.flows import content_blocks
 from assistant.flows.node_logic.util_code_validation import sanitize_generated_answer
@@ -210,9 +211,7 @@ def _generate_conversation_logic_explanation(state: ConversationState) -> str:
     metrics = session_memory.get("progressive_inference_metrics", {})
 
     # Calculate current turn
-    current_turn = sum(1 for msg in chat_history
-                      if (isinstance(msg, dict) and (msg.get("role") == "user" or msg.get("type") == "human")) or
-                         (hasattr(msg, "type") and msg.type == "human")) + 1
+    current_turn = count_user_messages(chat_history) + 1
 
     similarity_history = metrics.get("retrieval_similarity_history", [])
     depth_level = state.get("depth_level", 1)
@@ -328,7 +327,7 @@ def _build_engagement_context(state: dict) -> str | None:
     LLM cannot infer from chat_history alone.
     """
     msg_count = state.get("message_count", 0)
-    logger.info("DIAG _build_engagement_context CALLED msg_count=%d", msg_count)
+    logger.debug("_build_engagement_context: msg_count=%d", msg_count)
 
     # Derive conversation phase
     if msg_count <= 2:
@@ -414,8 +413,8 @@ def _build_engagement_context(state: dict) -> str | None:
             "Do NOT add your own reach-out offer — it will be handled automatically."
         )
 
-    logger.info(
-        "DIAG engagement_context phase=%s msg_count=%d | full hint: %s",
+    logger.debug(
+        "engagement_context phase=%s msg_count=%d | hint: %s",
         phase, msg_count, hint,
     )
 
@@ -1100,7 +1099,7 @@ def generate_draft(state: ConversationState, rag_engine: RagEngine) -> Dict[str,
         extra_instructions.append(telemetry)
         logger.info("Pipeline telemetry injected for self-referential query")
 
-    logger.info("DIAG generate_draft extra_instructions=%s", extra_instructions)
+    logger.debug("generate_draft extra_instructions=%s", extra_instructions)
     # Build the instruction suffix
     instruction_suffix = " ".join(extra_instructions) if extra_instructions else None
     base_instruction_suffix = instruction_suffix

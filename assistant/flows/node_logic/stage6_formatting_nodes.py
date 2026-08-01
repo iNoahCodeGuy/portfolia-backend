@@ -125,7 +125,7 @@ def _format_action_request_response(state: Dict[str, Any]) -> Dict[str, Any]:
     answer = "\n".join(sections)
 
     answer = _strip_em_dashes(answer)
-    logger.info(f"Formatted action request response: {len(answer)} chars")
+    logger.debug(f"Formatted action request response: {len(answer)} chars")
     return {"answer": answer}
 
 
@@ -210,20 +210,11 @@ def format_answer(state: ConversationState, rag_engine: RagEngine) -> Dict[str, 
     # SIMPLIFIED FORMAT FOR ACTION REQUESTS (resume, linkedin, github)
     # Skip the full Teaching Takeaways / Full Walkthrough template for simple resource requests
     if state.get("query_type") == "action_request":
-        is_repeated = state.get("is_repeated_action_request", False)
-        # #region agent log
-        debug_trace = state.get("_debug_trace", [])
-        debug_trace.append({"loc": "format_answer:action_request", "is_repeated": is_repeated, "base_answer_preview": base_answer[:100] if base_answer else None})
-        # #endregion
-
-        # If this is a repeated action request, just return the acknowledgment
-        if is_repeated:
-            debug_trace.append({"loc": "format_answer:returning_ack", "msg": "Returning repeated action acknowledgment"})
-            return {"answer": _strip_em_dashes(base_answer), "_debug_trace": debug_trace}
-
-        result = _format_action_request_response(state)
-        result["_debug_trace"] = debug_trace
-        return result
+        # A repeat request gets the acknowledgment as-is; a first request
+        # gets the resource links rendered.
+        if state.get("is_repeated_action_request"):
+            return {"answer": _strip_em_dashes(base_answer)}
+        return _format_action_request_response(state)
 
     depth = state.get("depth_level", 1)
     layout_variant = state.get("layout_variant", "mixed")
@@ -239,10 +230,6 @@ def format_answer(state: ConversationState, rag_engine: RagEngine) -> Dict[str, 
     # Strip italic emphasis (*word* -> word) while preserving bold
     body_text = _strip_italic_emphasis(body_text)
     # Strip menu-style endings ("Want X or Y?")
-    logger.info(
-        "DIAG format_answer BEFORE _strip_menu_endings | last_120: '%s'",
-        body_text[-120:] if body_text else "(empty)",
-    )
     body_text = _strip_menu_endings(body_text)
 
     # Second pass: catch ANY trailing text with "? Or" or ", or" menu pattern.
@@ -281,17 +268,9 @@ def format_answer(state: ConversationState, rag_engine: RagEngine) -> Dict[str, 
                     body_text = trimmed
                     break
 
-    logger.info(
-        "DIAG format_answer AFTER  _strip_menu_endings | last_120: '%s'",
-        body_text[-120:] if body_text else "(empty)",
-    )
 
     # Voice compliance: strip banned openers, excess !, inline menus, polling questions
     body_text = _enforce_voice_rules(body_text)
-    logger.info(
-        "DIAG format_answer AFTER  _enforce_voice_rules | last_120: '%s'",
-        body_text[-120:] if body_text else "(empty)",
-    )
 
     # Clean, conversational output — no HTML wrappers or "Teaching Takeaways" template
     sections: List[str] = []

@@ -15,6 +15,8 @@ What survives is the two helpers with live consumers:
 import logging
 from typing import Dict, List, Optional
 
+from assistant.state.messages import USER, iter_messages
+
 logger = logging.getLogger(__name__)
 
 
@@ -50,33 +52,17 @@ def _analyze_conversation_flow(chat_history: List[Dict], session_memory: Dict) -
 
     # Get last few messages for pattern analysis
     recent_messages = chat_history[-4:] if len(chat_history) > 4 else chat_history
-    # Extract content from messages (support both dict format and LangGraph message objects)
-    recent_contents = []
-    for msg in recent_messages:
-        if isinstance(msg, dict):
-            content = msg.get("content", "")
-        elif hasattr(msg, "content"):
-            content = msg.content
-        else:
-            content = ""
-        recent_contents.append(content.lower())
-    recent_content = " ".join(recent_contents)
+    recent_content = " ".join(
+        content for _, content in iter_messages(recent_messages)
+    ).lower()
 
     # Detect pattern: orchestration → enterprise
     if "orchestration" in topics_text or "orchestration" in recent_content:
         enterprise_keywords = ["enterprise", "customer support", "adapt", "use case", "production", "scales"]
-        enterprise_mentioned = False
-        for msg in recent_messages[-2:]:
-            if isinstance(msg, dict):
-                content = msg.get("content", "").lower()
-            elif hasattr(msg, "content"):
-                content = msg.content.lower()
-            else:
-                content = ""
-            if any(kw in content for kw in enterprise_keywords):
-                enterprise_mentioned = True
-                break
-        if enterprise_mentioned:
+        last_two = " ".join(
+            content for _, content in iter_messages(recent_messages[-2:])
+        ).lower()
+        if any(kw in last_two for kw in enterprise_keywords):
             patterns.append("orchestration_to_enterprise")
 
     # Detect pattern: architecture → implementation
@@ -86,24 +72,10 @@ def _analyze_conversation_flow(chat_history: List[Dict], session_memory: Dict) -
 
     # Detect pattern: general → specific
     if len(chat_history) >= 4:
-        first_msg = chat_history[0]
-        recent_msg = chat_history[-1]
-
-        if isinstance(first_msg, dict):
-            first_content = first_msg.get("content", "")
-            first_role = first_msg.get("role", "") or first_msg.get("type", "")
-        else:
-            first_content = getattr(first_msg, "content", "")
-            first_role = getattr(first_msg, "role", "") or getattr(first_msg, "type", "")
-        first_query = first_content.lower() if first_role in ("user", "human") else ""
-
-        if isinstance(recent_msg, dict):
-            recent_msg_content = recent_msg.get("content", "")
-            recent_role = recent_msg.get("role", "") or recent_msg.get("type", "")
-        else:
-            recent_msg_content = getattr(recent_msg, "content", "")
-            recent_role = getattr(recent_msg, "role", "") or getattr(recent_msg, "type", "")
-        recent_query = recent_msg_content.lower() if recent_role in ("user", "human") else ""
+        first = next(iter_messages(chat_history[:1]), None)
+        latest = next(iter_messages(chat_history[-1:]), None)
+        first_query = first[1].lower() if first and first[0] == USER else ""
+        recent_query = latest[1].lower() if latest and latest[0] == USER else ""
 
         # First query is general (short, simple), recent query is specific (longer)
         if first_query and recent_query:

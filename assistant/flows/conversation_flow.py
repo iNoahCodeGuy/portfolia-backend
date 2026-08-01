@@ -72,6 +72,8 @@ logger = logging.getLogger(__name__)
 
 from assistant.core.rag_engine import RagEngine
 from assistant.state.conversation_state import ConversationState
+from assistant.state.messages import USER, iter_messages
+from assistant.flows.node_logic.util_voice import _strip_em_dashes
 from assistant.flows.conversation_nodes import (
     initialize_conversation_state,
     prompt_for_role_selection,
@@ -158,6 +160,59 @@ _RAG_ENGINE_NODES = frozenset(
 PIPELINE_NODE_NAMES: tuple[str, ...] = tuple(n.__name__ for n in PIPELINE)
 
 
+def _last_message_is(chat_history: list, role: str, content: str) -> bool:
+    """Whether the newest message has this role and exactly this content."""
+    messages = list(iter_messages(chat_history))
+    return bool(messages) and messages[-1] == (role, content)
+
+
+def _finalize_answer(state: ConversationState) -> None:
+    """Apply every remaining answer transform, in order.
+
+    Runs for both the full-pipeline and short-circuit paths, so a crush
+    form and a generated answer get the same treatment.
+    """
+    answer = state.get("answer") or ""
+    if answer:
+        # Guard against the LLM emitting its own "Sources: 1. ..." trailer
+        # (prompt-driven; nothing in the pipeline appends citations).
+        state["answer"] = re.sub(
+            r"\n*Sources:\s*[\d].*$", "", answer, flags=re.DOTALL
+        ).rstrip()
+
+    # Discovery question / reach-out offer.
+    _maybe_append_discovery_question(state)
+
+    # Voice gate, last: em-dashes must not reach the user no matter which
+    # branch produced the answer or what the hook appended.
+    final_answer = state.get("answer") or ""
+    if final_answer:
+        state["answer"] = _strip_em_dashes(final_answer)
+
+
+def _append_turn_to_history(state: ConversationState) -> None:
+    """Record this turn's query and final answer in chat_history.
+
+    The single place the pipeline writes conversation history. Skipped for
+    greetings, which precede the conversation proper.
+    """
+    answer = state.get("answer")
+    if not answer or state.get("is_greeting"):
+        return
+
+    chat_history = state.setdefault("chat_history", [])
+    query = state.get("query", "")
+    # Callers may send history that already includes the current query.
+    already_present = bool(query) and _last_message_is(chat_history, USER, query)
+    if query and not already_present:
+        chat_history.append({"role": "user", "content": query})
+    chat_history.append({"role": "assistant", "content": answer})
+
+    # Bounded backup so context survives a client that doesn't echo history.
+    memory = state.setdefault("session_memory", {})
+    memory["chat_history_backup"] = chat_history[-6:]
+
+
 def run_conversation_flow(
     state: ConversationState,
     rag_engine: RagEngine,
@@ -210,64 +265,13 @@ def run_conversation_flow(
         if state.get("pipeline_halt") or state.get("is_greeting"):
             break
 
-    # ── Strip leaked source citations ──────────────────────────────────
-    # Guard against the LLM emitting its own "Sources: 1. ..." trailer
-    # (prompt-driven; nothing in the pipeline appends citations anymore).
-    answer = state.get("answer") or ""
-    if answer:
-        answer = re.sub(r'\n*Sources:\s*[\d].*$', '', answer, flags=re.DOTALL).rstrip()
-        state["answer"] = answer
-
-    # ── Post-loop discovery-question hook ─────────────────────────────
-    # Runs after BOTH pipeline_halt (hardcoded) and full-pipeline paths
-    # so discovery questions fire regardless of which path produced the answer.
-    _maybe_append_discovery_question(state)
-
-    # Sync chat_history if the discovery hook modified the answer.
-    # For normal (non-halt) pipeline runs, update_memory already appended
-    # the answer to chat_history BEFORE this hook ran, so the history has
-    # the old version. Update the last assistant entry to match.
-    if state.get("_discovery_injected") and not state.get("pipeline_halt"):
-        chat_history = state.get("chat_history", [])
-        new_answer = state.get("answer", "")
-        if chat_history and new_answer:
-            for i in range(len(chat_history) - 1, -1, -1):
-                msg = chat_history[i]
-                if isinstance(msg, dict) and (msg.get("role") or msg.get("type", "")) in ("assistant", "ai"):
-                    msg["content"] = new_answer
-                    break
-
-    # Append user query and assistant answer to chat_history for conversation continuity
-    # Skip only for actual greetings (initial greeting before role selection)
-    # Role welcome messages and menu selections are part of conversation and should be preserved
-
-    # For normal pipeline runs, chat_history append is handled by update_memory()
-    # in stage7_logging_nodes.py. But when pipeline_halt is True (crush flow, etc.),
-    # the pipeline breaks early and update_memory never runs — so we append here.
-    if state.get("pipeline_halt") and state.get("answer") and not state.get("is_greeting"):
-        chat_history = state.get("chat_history", [])
-        if state.get("query"):
-            chat_history.append({"role": "user", "content": state["query"]})
-        chat_history.append({"role": "assistant", "content": state["answer"]})
-        state["chat_history"] = chat_history
-
-    # ── Universal em-dash removal (final gate) ─────────────────────────
-    # Runs LAST, after all hooks and modifications, so em-dashes never
-    # reach the user regardless of which branch produced the answer.
-    from assistant.flows.node_logic.stage6_formatting_nodes import _strip_em_dashes
-    final_answer = state.get("answer") or ""
-    if final_answer:
-        cleaned = _strip_em_dashes(final_answer)
-        if cleaned != final_answer:
-            state["answer"] = cleaned
-            # Also update chat_history if the answer was already appended
-            chat_history = state.get("chat_history", [])
-            for i in range(len(chat_history) - 1, -1, -1):
-                msg = chat_history[i]
-                if isinstance(msg, dict) and (msg.get("role") or msg.get("type", "")) in ("assistant", "ai"):
-                    if msg.get("content") == final_answer:
-                        msg["content"] = cleaned
-                    break
+    # ── Finalize the answer, THEN record the turn ──────────────────────
+    # Order matters and is the whole point: every mutation of the answer
+    # happens before it is written to chat_history. Appending first (which
+    # update_memory used to do) meant each later edit needed its own
+    # "walk backwards and rewrite the last assistant message" pass.
+    _finalize_answer(state)
+    _append_turn_to_history(state)
 
     elapsed_ms = int((time.time() - start) * 1000)
     state = log_and_notify(state, session_id=session_id, latency_ms=elapsed_ms)

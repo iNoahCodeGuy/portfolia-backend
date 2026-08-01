@@ -17,6 +17,14 @@ import logging
 import random
 import re
 
+from assistant.state.conversation_state import ConversationState
+from assistant.state.messages import (
+    ASSISTANT,
+    assistant_messages,
+    iter_messages,
+    last_assistant_message,
+)
+
 logger = logging.getLogger(__name__)
 
 # Appends a discovery question (or curiosity hook) to early-phase responses
@@ -96,12 +104,7 @@ def _is_architecture_response(state: dict) -> bool:
 def _pick_enterprise_hook(state: ConversationState) -> str:
     """Select an enterprise bridge hook that hasn't been used yet."""
     chat_history = state.get("chat_history", [])
-    past_assistant_text = " ".join(
-        msg.get("content", "").lower()
-        for msg in chat_history
-        if isinstance(msg, dict)
-        and (msg.get("role") or msg.get("type", "")) in ("assistant", "ai")
-    )
+    past_assistant_text = " ".join(assistant_messages(chat_history)).lower()
     unused = [
         hook for hook in _ENTERPRISE_HOOKS
         if hook[:40].lower() not in past_assistant_text
@@ -120,12 +123,7 @@ def _pick_knowledge_hook(state: ConversationState) -> str:
     have been used.
     """
     chat_history = state.get("chat_history", [])
-    past_assistant_text = " ".join(
-        msg.get("content", "").lower()
-        for msg in chat_history
-        if isinstance(msg, dict)
-        and (msg.get("role") or msg.get("type", "")) in ("assistant", "ai")
-    )
+    past_assistant_text = " ".join(assistant_messages(chat_history)).lower()
 
     # Filter to hooks whose key phrase hasn't appeared in past messages
     unused = []
@@ -179,15 +177,12 @@ def _should_include_reach_out(state: ConversationState) -> bool:
 
     decline_count = 0
     prev_was_offer = False
-    for msg in chat_history:
-        if not isinstance(msg, dict):
-            continue
-        role = msg.get("role") or msg.get("type", "")
-        content = (msg.get("content") or "").lower()
-        if role in ("assistant", "ai"):
-            prev_was_offer = any(frag in content for frag in _offer_fragments)
-        elif role in ("user", "human") and prev_was_offer:
-            if any(phrase in content for phrase in _decline_phrases):
+    for role, content in iter_messages(chat_history):
+        lowered = content.lower()
+        if role == ASSISTANT:
+            prev_was_offer = any(frag in lowered for frag in _offer_fragments)
+        elif prev_was_offer:
+            if any(phrase in lowered for phrase in _decline_phrases):
                 decline_count += 1
             prev_was_offer = False
 
@@ -196,17 +191,10 @@ def _should_include_reach_out(state: ConversationState) -> bool:
         return False
 
     # Skip if the immediately preceding assistant message already has an offer
-    recent_assistant_msgs = [
-        msg.get("content", "").lower()
-        for msg in chat_history
-        if isinstance(msg, dict)
-        and (msg.get("role") or msg.get("type", "")) in ("assistant", "ai")
-    ][-1:]  # Only check the LAST assistant message (not last 2)
-
-    for prev in recent_assistant_msgs:
-        if any(frag in prev for frag in _offer_fragments):
-            logger.debug("_should_include_reach_out: False (offer in previous message)")
-            return False
+    previous = last_assistant_message(chat_history).lower()
+    if any(frag in previous for frag in _offer_fragments):
+        logger.debug("_should_include_reach_out: False (offer in previous message)")
+        return False
 
     logger.debug("_should_include_reach_out: True (msg_count=%d, declines=%d)", msg_count, decline_count)
     return True
@@ -245,7 +233,7 @@ def _is_menu_ending(answer: str) -> bool:
         return False
 
     is_menu = bool(_MENU_QUESTION_RE.search(last_sentence))
-    logger.info(
+    logger.debug(
         "Discovery hook _is_menu_ending check | last_sentence='%s' | is_menu=%s",
         last_sentence[:100], is_menu,
     )
@@ -274,7 +262,7 @@ def _maybe_append_discovery_question(state: dict) -> dict:
     1. A capture/discovery question — draws out who they are or why they're here
     2. A knowledge hook — a statement that invites curiosity about an uncovered topic
     """
-    logger.info(
+    logger.debug(
         "ENTER _maybe_append_discovery_question: injected=%s answer_len=%d intent=%s msg=%d",
         state.get("_discovery_injected"),
         len(state.get("answer", "")),
@@ -296,7 +284,7 @@ def _maybe_append_discovery_question(state: dict) -> dict:
             stripped = _strip_trailing_menu(answer)
             if stripped:
                 answer = stripped
-                logger.info(
+                logger.debug(
                     "Discovery hook: replaced menu ending, answer now ends: '...%s'",
                     answer[-80:],
                 )
@@ -367,7 +355,7 @@ def _maybe_append_discovery_question(state: dict) -> dict:
                 has_hook = True
 
     # If all three already present, nothing to do
-    logger.info(
+    logger.debug(
         "DIAG _maybe_append: ends_with_q=%s has_capture=%s has_reach_out=%s has_hook=%s tail=%r",
         answer.endswith("?"), has_capture, has_reach_out, has_hook, answer_tail,
     )
@@ -405,7 +393,7 @@ def _maybe_append_discovery_question(state: dict) -> dict:
         if suffix_parts:
             state["answer"] = answer + "\n\n" + "\n\n".join(suffix_parts)
             state["_discovery_injected"] = True
-            logger.info(
+            logger.debug(
                 "Discovery hook appended (msg_count=%d): arch=%s reach_out=%s hook=%s",
                 msg_count, is_arch, not has_reach_out, not has_hook,
             )
@@ -420,18 +408,10 @@ def _maybe_append_discovery_question(state: dict) -> dict:
                 "hiring, building", "hiring, curiosity", "hiring, exploring",
                 "want to share what you", "want noah to reach out",
             ]
-            chat_history = state.get("chat_history", [])
-            recent_assistant_msgs = [
-                msg.get("content", "").lower()
-                for msg in chat_history
-                if isinstance(msg, dict)
-                and (msg.get("role") or msg.get("type", "")) in ("assistant", "ai")
-            ][-2:]
-            for prev in recent_assistant_msgs:
-                if any(frag in prev for frag in _capture_fragments):
-                    has_capture = True
-                    logger.info("Discovery hook: skipping capture — similar phrase in recent history")
-                    break
+            recent = assistant_messages(state.get("chat_history"))[-2:]
+            if any(frag in prev.lower() for prev in recent for frag in _capture_fragments):
+                has_capture = True
+                logger.debug("Discovery hook: skipping capture — similar phrase in recent history")
 
         hook = _KNOWLEDGE_HOOKS[msg_count % len(_KNOWLEDGE_HOOKS)]
 
@@ -444,7 +424,7 @@ def _maybe_append_discovery_question(state: dict) -> dict:
         if suffix_parts:
             state["answer"] = answer + "\n\n" + "\n".join(suffix_parts)
             state["_discovery_injected"] = True
-            logger.info(
+            logger.debug(
                 "Discovery hook appended (msg_count=%d): capture=%s hook=%s",
                 msg_count, not has_capture, not has_hook,
             )

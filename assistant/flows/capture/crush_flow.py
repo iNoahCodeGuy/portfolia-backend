@@ -13,6 +13,7 @@ import re
 from assistant.flows.capture.constants import _CRUSH_COMPLETE_MARKERS, _CRUSH_FORM_MARKER, _CRUSH_FORM_PROMPT
 from assistant.flows.capture.notifications import _send_crush_notifications
 from assistant.state.conversation_state import ConversationState
+from assistant.state.messages import last_assistant_message
 
 logger = logging.getLogger(__name__)
 
@@ -27,26 +28,7 @@ def _detect_crush_flow_from_history(state: ConversationState) -> str | None:
     Returns:
         'awaiting_crush_form' | None
     """
-    chat_history = state.get("chat_history", [])
-    if not chat_history:
-        return None
-
-    # Find the last assistant message
-    last_assistant_content = None
-    for msg in reversed(chat_history):
-        content = None
-        role = None
-        if isinstance(msg, dict):
-            role = msg.get("role") or msg.get("type")
-            content = msg.get("content", "")
-        elif hasattr(msg, "content"):
-            role = getattr(msg, "type", None) or getattr(msg, "role", None)
-            content = getattr(msg, "content", "")
-
-        if role in ("assistant", "ai"):
-            last_assistant_content = content
-            break
-
+    last_assistant_content = last_assistant_message(state.get("chat_history"))
     if not last_assistant_content:
         return None
 

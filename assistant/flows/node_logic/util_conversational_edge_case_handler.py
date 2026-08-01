@@ -10,6 +10,7 @@ from typing import Dict, Any
 
 from assistant.core.langchain_compat import message_text
 from assistant.state.conversation_state import ConversationState
+from assistant.state.messages import assistant_messages
 
 logger = logging.getLogger(__name__)
 
@@ -316,31 +317,25 @@ def _extract_previous_answer_summary(chat_history: list, query: str) -> tuple:
     query_words = set(query_normalized.split()) - stop_words
 
     # Search backwards for an answer that contains query topic words
-    for msg in reversed(chat_history):
-        if isinstance(msg, dict):
-            content = msg.get("content", "")
-            msg_type = msg.get("type", "") or msg.get("role", "")
-        else:
-            content = getattr(msg, "content", "") if hasattr(msg, "content") else ""
-            msg_type = getattr(msg, "type", "") or getattr(msg, "role", "")
+    for content in reversed(assistant_messages(chat_history)):
+        if not content:
+            continue
 
-        if msg_type in ("ai", "assistant") and content:
-            # CRITICAL: Skip reformulation responses - they're not real answers
-            # This prevents recursive self-reference in answers
-            if "I notice you've asked" in content:
-                logger.debug("Skipping reformulation response when extracting previous answer")
-                continue
+        # CRITICAL: Skip reformulation responses - they're not real answers
+        # This prevents recursive self-reference in answers
+        if "I notice you've asked" in content:
+            logger.debug("Skipping reformulation response when extracting previous answer")
+            continue
 
-            # Skip very short responses (likely greetings or acknowledgments)
-            if len(content) < 100:
-                continue
+        # Skip very short responses (likely greetings or acknowledgments)
+        if len(content) < 100:
+            continue
 
-            content_lower = content.lower()
-            # Check if this answer contains query topic words
-            matching_words = sum(1 for word in query_words if word in content_lower)
-            if matching_words >= 2:  # At least 2 topic words must match
-                summary = content[:200] + "..." if len(content) > 200 else content
-                return (summary, True)
+        content_lower = content.lower()
+        # Check if this answer contains query topic words
+        matching_words = sum(1 for word in query_words if word in content_lower)
+        if matching_words >= 2:  # At least 2 topic words must match
+            return (content[:200] + "..." if len(content) > 200 else content, True)
 
     # No relevant previous answer found
     return ("I haven't fully addressed this topic yet. Let me explain:", False)

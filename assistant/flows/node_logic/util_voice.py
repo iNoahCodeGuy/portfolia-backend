@@ -193,7 +193,7 @@ def _strip_menu_endings(text: str) -> str:
         ),
     ]
 
-    logger.info(
+    logger.debug(
         "_strip_menu_endings: text_len=%d, boundaries=%d, last_80='%s'",
         len(stripped), len(boundaries), stripped[-80:],
     )
@@ -220,13 +220,13 @@ def _strip_menu_endings(text: str) -> str:
 
     for start_pos in check_starts:
         candidate = stripped[start_pos:]
-        logger.info(
+        logger.debug(
             "_strip_menu_endings: checking candidate at pos=%d len=%d: '%s'",
             start_pos, len(candidate), candidate[:120],
         )
         for pattern, label in zip(menu_patterns, pattern_labels):
             match = pattern.search(candidate)
-            logger.info(
+            logger.debug(
                 "_strip_menu_endings:   pattern=%-20s matched=%s%s",
                 label,
                 bool(match),
@@ -246,7 +246,7 @@ def _strip_menu_endings(text: str) -> str:
                     "reach out",
                 ]
                 if any(p in matched_text for p in _capture_phrases) and not has_cross_sentence_or:
-                    logger.info(
+                    logger.debug(
                         "_strip_menu_endings: skipping capture-flow ending: '%s'",
                         match.group()[:80],
                     )
@@ -255,16 +255,16 @@ def _strip_menu_endings(text: str) -> str:
                 if start_pos > 0:
                     result = stripped[:start_pos].rstrip()
                     if result:
-                        logger.info(
+                        logger.debug(
                             "Menu ending stripped at boundary %d: '%s'",
                             start_pos, candidate[:80],
                         )
                         return result
                 # Entire text is the menu sentence — return as-is
-                logger.info("Menu ending IS the entire text — keeping as-is")
+                logger.debug("Menu ending IS the entire text — keeping as-is")
                 return text
 
-    logger.info("_strip_menu_endings: NO match in last sentences: '%s'", stripped[-80:])
+    logger.debug("_strip_menu_endings: NO match in last sentences: '%s'", stripped[-80:])
     return text
 
 
@@ -421,13 +421,13 @@ def _enforce_voice_rules(text: str) -> str:
     # Capitalize first letter if we stripped an opener
     if result and result != text:
         result = result[0].upper() + result[1:] if len(result) > 1 else result.upper()
-        logger.info("Voice enforcer: stripped banned opener")
+        logger.debug("Voice enforcer: stripped banned opener")
 
     # ── 2. Strip banned mid-text phrases ──
     for pattern, replacement in _BANNED_PHRASES:
         new_result = pattern.sub(replacement, result)
         if new_result != result:
-            logger.info("Voice enforcer: replaced banned phrase")
+            logger.debug("Voice enforcer: replaced banned phrase")
             result = new_result
 
     # Clean up double spaces / orphaned punctuation from phrase removal
@@ -440,7 +440,7 @@ def _enforce_voice_rules(text: str) -> str:
     first_sentence_end = re.search(r'[.!?]', result)
     if first_sentence_end and result[first_sentence_end.start()] == '!':
         result = result[:first_sentence_end.start()] + '.' + result[first_sentence_end.start() + 1:]
-        logger.info("Voice enforcer: replaced ! in first sentence")
+        logger.debug("Voice enforcer: replaced ! in first sentence")
 
     # Max 1 exclamation in entire response (preserve the first one found after sentence 1)
     excl_count = result.count('!')
@@ -450,7 +450,7 @@ def _enforce_voice_rules(text: str) -> str:
         before = result[:first_excl + 1]
         after = result[first_excl + 1:].replace('!', '.')
         result = before + after
-        logger.info("Voice enforcer: capped exclamation points from %d to 1", excl_count)
+        logger.debug("Voice enforcer: capped exclamation points from %d to 1", excl_count)
 
     # ── 4. Strip inline menu patterns ──
     # finditer, not search: a disqualified match (real sentence in a menu's
@@ -474,7 +474,7 @@ def _enforce_voice_rules(text: str) -> str:
                 result = before if before[-1] in '.!?:' else before + '.'
             else:
                 result = after
-            logger.info("Voice enforcer: stripped inline menu pattern")
+            logger.debug("Voice enforcer: stripped inline menu pattern")
             stripped_menu = True
             break  # one strip is enough
         if stripped_menu:
@@ -489,7 +489,7 @@ def _enforce_voice_rules(text: str) -> str:
             after = result[match.end():].lstrip()
             if before:
                 result = before + (' ' + after if after else '')
-            logger.info("Voice enforcer: stripped interest-polling question")
+            logger.debug("Voice enforcer: stripped interest-polling question")
             break
 
     # Final cleanup: collapse whitespace, trim trailing spaces on lines

@@ -26,6 +26,11 @@ import re
 from typing import Dict, Any, List
 
 from assistant.state.conversation_state import ConversationState
+from assistant.state.messages import (
+    iter_messages,
+    last_assistant_message,
+    last_user_message,
+)
 from assistant.core.rag_engine import RagEngine
 from assistant.observability.langsmith_tracer import create_custom_span
 from assistant.flows.node_logic.util_conversational_edge_case_handler import generate_edge_case_response
@@ -689,18 +694,8 @@ def handle_grounding_gap(state: ConversationState) -> ConversationState:
     # query from state["query"]. For continuations like "yes" → "Go deeper
     # on this topic: How do you work?", the chat_history has "yes" (no
     # keywords) but state["query"] has the expanded version (has keywords).
-    _sk_query_from_history = ""
     chat_history = state.get("chat_history", [])
-    if chat_history:
-        for msg in reversed(chat_history):
-            if isinstance(msg, dict) and msg.get("role") == "user":
-                _sk_query_from_history = msg.get("content", "")
-                if _sk_query_from_history:
-                    break
-            elif hasattr(msg, "type") and msg.type == "human":
-                _sk_query_from_history = msg.content if hasattr(msg, "content") else ""
-                if _sk_query_from_history:
-                    break
+    _sk_query_from_history = last_user_message(chat_history)
     _sk_query_from_state = state.get("query", "") or state.get("original_query", "") or ""
 
     # Match keywords against the CURRENT query only. At stage4 time the last
@@ -797,20 +792,10 @@ def handle_grounding_gap(state: ConversationState) -> ConversationState:
         # Normal grounding gap (insufficient context, still on-topic)
         # Extract query from chat_history as PRIMARY source (most reliable)
         # State fields get lost in the pipeline, but chat_history persists
-        query = ""
         chat_history = state.get("chat_history", [])
-        if chat_history:
-            for msg in reversed(chat_history):
-                if isinstance(msg, dict) and msg.get("role") == "user":
-                    query = msg.get("content", "")
-                    if query:
-                        logger.info(f"Extracted query from chat_history: '{query[:50]}'")
-                        break
-                elif hasattr(msg, "type") and msg.type == "human":
-                    query = msg.content if hasattr(msg, "content") else ""
-                    if query:
-                        logger.info(f"Extracted query from chat_history: '{query[:50]}'")
-                        break
+        query = last_user_message(chat_history)
+        if query:
+            logger.info(f"Extracted query from chat_history: '{query[:50]}'")
 
         # Fallback to state fields if chat_history didn't work
         if not query:
@@ -830,26 +815,13 @@ def handle_grounding_gap(state: ConversationState) -> ConversationState:
         # for these, generate a brief contextual acknowledgment instead of
         # the generic fallback.
         _GREETING_MENU_INDICATORS = ("1️⃣", "2️⃣", "3️⃣", "4️⃣", "what brings you here")
-        _last_assistant_msg = ""
-        _last_assistant_had_question = False
-        for msg in reversed(chat_history):
-            _role = ""
-            _content = ""
-            if isinstance(msg, dict):
-                _role = msg.get("role") or msg.get("type", "")
-                _content = msg.get("content", "")
-            elif hasattr(msg, "content"):
-                _role = getattr(msg, "type", "") or getattr(msg, "role", "")
-                _content = getattr(msg, "content", "")
-            if _role in ("assistant", "ai") and _content:
-                _last_assistant_msg = _content
-                # Greeting/menu messages always contain "?" but are not
-                # genuine follow-up questions — exclude them
-                if any(ind in _content.lower() for ind in _GREETING_MENU_INDICATORS):
-                    _last_assistant_had_question = False
-                else:
-                    _last_assistant_had_question = "?" in _content
-                break
+        _last_assistant_msg = last_assistant_message(chat_history)
+        # Greeting/menu messages always contain "?" but are not genuine
+        # follow-up questions — exclude them
+        _is_menu = any(
+            ind in _last_assistant_msg.lower() for ind in _GREETING_MENU_INDICATORS
+        )
+        _last_assistant_had_question = bool(_last_assistant_msg) and not _is_menu and "?" in _last_assistant_msg
 
         _word_count = len(query.split()) if query else 0
         _has_question_mark = "?" in query if query else False
@@ -870,23 +842,11 @@ def handle_grounding_gap(state: ConversationState) -> ConversationState:
                 client = Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
 
                 # Build a mini-prompt with conversation context
-                _context_messages = []
-                # Include last 2 assistant messages + user reply for context
-                _recent = []
-                for msg in reversed(chat_history[-6:]):
-                    _r = ""
-                    _c = ""
-                    if isinstance(msg, dict):
-                        _r = msg.get("role") or msg.get("type", "")
-                        _c = msg.get("content", "")
-                    elif hasattr(msg, "content"):
-                        _r = getattr(msg, "type", "") or getattr(msg, "role", "")
-                        _c = getattr(msg, "content", "")
-                    if _r and _c:
-                        api_role = "assistant" if _r in ("assistant", "ai") else "user"
-                        _recent.append({"role": api_role, "content": _c[:500]})
-                _recent.reverse()
-                _context_messages = _recent
+                _context_messages = [
+                    {"role": role, "content": content[:500]}
+                    for role, content in iter_messages(chat_history[-6:])
+                    if content
+                ]
                 _context_messages.append({"role": "user", "content": query})
 
                 _ack_response = client.messages.create(

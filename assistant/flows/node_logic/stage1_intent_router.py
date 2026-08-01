@@ -25,6 +25,7 @@ from anthropic import Anthropic
 import os
 
 from assistant.state.conversation_state import ConversationState
+from assistant.state.messages import last_assistant_message, user_messages
 
 # ── Capture-flow API (assistant/flows/capture) ───────────────────────────
 # Only what this module's own routing logic calls. Other modules import the
@@ -427,17 +428,8 @@ def _check_continuation(state: ConversationState, query: str) -> ConversationSta
         if chat_history:
             # Find the last real user question (not another continuation)
             # to use as topic context for the expanded query
-            for msg in reversed(chat_history):
-                content = ""
-                role = ""
-                if isinstance(msg, dict):
-                    role = msg.get("role") or msg.get("type", "")
-                    content = msg.get("content", "")
-                elif hasattr(msg, "content"):
-                    role = getattr(msg, "type", None) or getattr(msg, "role", "")
-                    content = getattr(msg, "content", "")
-
-                if role in ("user", "human") and content:
+            for content in reversed(user_messages(chat_history)):
+                if content:
                     # Skip if this user message is also a continuation
                     if content.lower().strip() in continuation_phrases:
                         continue
@@ -459,28 +451,17 @@ def _check_continuation(state: ConversationState, query: str) -> ConversationSta
             # Fallback: no previous non-continuation user message found.
             # Check if the last assistant message ended with a follow-up
             # question — if so, the user is responding to it.
-            for msg in reversed(chat_history):
-                content = ""
-                role = ""
-                if isinstance(msg, dict):
-                    role = msg.get("role") or msg.get("type", "")
-                    content = msg.get("content", "")
-                elif hasattr(msg, "content"):
-                    role = getattr(msg, "type", None) or getattr(msg, "role", "")
-                    content = getattr(msg, "content", "")
-
-                if role in ("assistant", "ai") and content:
-                    if "?" in content:
-                        logger.info(
-                            f"Short continuation '{query}' after assistant follow-up, classified as knowledge_query"
-                        )
-                        state["message_intent"] = "knowledge_query"
-                        state["skip_rag"] = False
-                        state["is_continuation"] = True
-                        if _continuation_is_self_ref:
-                            state["is_self_referential"] = True
-                        return state
-                    break
+            if "?" in last_assistant_message(chat_history):
+                logger.info(
+                    f"Short continuation '{query}' after assistant follow-up, "
+                    "classified as knowledge_query"
+                )
+                state["message_intent"] = "knowledge_query"
+                state["skip_rag"] = False
+                state["is_continuation"] = True
+                if _continuation_is_self_ref:
+                    state["is_self_referential"] = True
+                return state
 
         # Fallback: self-referential continuation without expandable history.
         # "go deeper into you" is a continuation about Portfolia itself —
@@ -759,22 +740,10 @@ def _check_form_submission(state: ConversationState, query: str) -> Conversation
             f"He'll follow up directly. Thanks for reaching out."
         )
 
-        # Resume conversation naturally
-        chat_history = state.get("chat_history", [])
-        if chat_history:
-            # Find last assistant message topic to bridge back
-            for msg in reversed(chat_history):
-                content = ""
-                role = ""
-                if isinstance(msg, dict):
-                    role = msg.get("role") or msg.get("type", "")
-                    content = msg.get("content", "")
-                elif hasattr(msg, "content"):
-                    role = getattr(msg, "type", "") or getattr(msg, "role", "")
-                    content = getattr(msg, "content", "")
-                if role in ("assistant", "ai") and content and "?" in content:
-                    state["answer"] += " Anything else you want to know about Noah's work?"
-                    break
+        # Resume conversation naturally: if the last thing said was a
+        # question, invite the visitor back into it.
+        if "?" in last_assistant_message(state.get("chat_history")):
+            state["answer"] += " Anything else you want to know about Noah's work?"
 
         state["message_intent"] = "contact_info_submission"
         state["skip_rag"] = True
@@ -791,28 +760,18 @@ def _classify_with_llm(state: ConversationState, query: str) -> None:
     try:
         client = Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
 
-        # Include last 3 user messages for visitor signal accumulation
+        # Include last 3 user messages for visitor signal accumulation.
+        # Contact form submissions are skipped: they contain phrases like
+        # "I love Noah" that make Haiku false-positive on crush.
         classification_messages = []
-        recent_user_msgs = []
-        for msg in reversed(chat_history):
-            if isinstance(msg, dict):
-                role = msg.get("role") or msg.get("type", "")
-                content = msg.get("content", "")
-            elif hasattr(msg, "content"):
-                role = getattr(msg, "type", "") or getattr(msg, "role", "")
-                content = getattr(msg, "content", "")
-            else:
-                continue
-            if role in ("user", "human") and content:
-                # Skip contact form submissions — they contain phrases like
-                # "I love Noah" that cause Haiku to false-positive on crush.
-                if not _CONTACT_FORM_RE.search(content):
-                    recent_user_msgs.append(content[:200])
-            if len(recent_user_msgs) >= 3:
-                break
+        recent_user_msgs = [
+            content[:200]
+            for content in user_messages(chat_history)
+            if content and not _CONTACT_FORM_RE.search(content)
+        ][-3:]
         # Build context: previous messages then current query
         if recent_user_msgs:
-            context = "Previous messages: " + " | ".join(reversed(recent_user_msgs))
+            context = "Previous messages: " + " | ".join(recent_user_msgs)
             classification_messages.append({"role": "user", "content": context})
             classification_messages.append({"role": "assistant", "content": "Noted. Send me the current message to classify."})
         classification_messages.append({"role": "user", "content": query})

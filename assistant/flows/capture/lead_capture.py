@@ -22,6 +22,7 @@ from assistant.flows.capture.constants import (
 )
 from assistant.flows.capture.notifications import _send_hm_lead_notifications
 from assistant.state.conversation_state import ConversationState
+from assistant.state.messages import last_assistant_message
 
 logger = logging.getLogger(__name__)
 
@@ -32,24 +33,7 @@ def _detect_hm_capture_flow_from_history(state: ConversationState) -> str | None
     Returns:
         'awaiting_hm_details' | None
     """
-    chat_history = state.get("chat_history", [])
-    if not chat_history:
-        return None
-
-    last_assistant_content = None
-    for msg in reversed(chat_history):
-        if isinstance(msg, dict):
-            role = msg.get("role") or msg.get("type")
-            content = msg.get("content", "")
-        elif hasattr(msg, "content"):
-            role = getattr(msg, "type", None) or getattr(msg, "role", None)
-            content = getattr(msg, "content", "")
-        else:
-            continue
-        if role in ("assistant", "ai"):
-            last_assistant_content = content
-            break
-
+    last_assistant_content = last_assistant_message(state.get("chat_history"))
     if not last_assistant_content:
         return None
 
@@ -219,20 +203,7 @@ def _is_capture_question_response(query: str, state: ConversationState) -> bool:
        explicit interest in connecting.
     """
     # First, check if last assistant message had a capture question
-    chat_history = state.get("chat_history", [])
-    last_assistant = ""
-    for msg in reversed(chat_history):
-        if isinstance(msg, dict):
-            role = msg.get("role") or msg.get("type", "")
-            content = msg.get("content", "")
-        elif hasattr(msg, "content"):
-            role = getattr(msg, "type", "") or getattr(msg, "role", "")
-            content = getattr(msg, "content", "")
-        else:
-            continue
-        if role in ("assistant", "ai") and content:
-            last_assistant = content.lower()
-            break
+    last_assistant = last_assistant_message(state.get("chat_history")).lower()
 
     if not last_assistant:
         return False

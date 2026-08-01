@@ -14,6 +14,12 @@ chat_history each turn) used by intent classification in stage1_intent_router.
 
 import re
 
+from assistant.state.messages import (
+    assistant_messages,
+    count_user_messages,
+    user_messages,
+)
+
 # ── Crush flow chat-history markers ──────────────────────────────────────────
 # Used to reconstruct crush flow state from chat_history when state fields
 # don't persist across API calls (serverless/stateless architecture).
@@ -80,17 +86,7 @@ _CONTACT_FORM_PROMPT = (
 
 def _compute_message_count(chat_history: list) -> int:
     """Count user messages in chat_history."""
-    count = 0
-    for msg in chat_history:
-        if isinstance(msg, dict):
-            role = msg.get("role") or msg.get("type", "")
-        elif hasattr(msg, "type"):
-            role = getattr(msg, "type", "") or getattr(msg, "role", "")
-        else:
-            continue
-        if role in ("user", "human"):
-            count += 1
-    return count
+    return count_user_messages(chat_history)
 
 
 _VISITOR_QUESTION_PATTERNS = [
@@ -107,21 +103,12 @@ _VISITOR_QUESTION_PATTERNS = [
 
 def _compute_questions_asked_about_visitor(chat_history: list) -> int:
     """Count how many times Portfolia asked about the VISITOR's context."""
-    count = 0
-    for msg in chat_history:
-        if isinstance(msg, dict):
-            role = msg.get("role") or msg.get("type", "")
-            content = msg.get("content", "")
-        elif hasattr(msg, "content"):
-            role = getattr(msg, "type", "") or getattr(msg, "role", "")
-            content = getattr(msg, "content", "")
-        else:
-            continue
-        if role in ("assistant", "ai") and content and "?" in content:
-            content_lower = content.lower()
-            if any(re.search(p, content_lower) for p in _VISITOR_QUESTION_PATTERNS):
-                count += 1
-    return count
+    return sum(
+        1
+        for content in assistant_messages(chat_history)
+        if "?" in content
+        and any(re.search(p, content.lower()) for p in _VISITOR_QUESTION_PATTERNS)
+    )
 
 
 _BUYING_SIGNAL_PATTERNS = {
@@ -137,19 +124,7 @@ _BUYING_SIGNAL_PATTERNS = {
 
 def _compute_buying_signals(chat_history: list) -> int:
     """Count distinct buying signals across all user messages."""
-    all_user_text = ""
-    for msg in chat_history:
-        if isinstance(msg, dict):
-            role = msg.get("role") or msg.get("type", "")
-            content = msg.get("content", "")
-        elif hasattr(msg, "content"):
-            role = getattr(msg, "type", "") or getattr(msg, "role", "")
-            content = getattr(msg, "content", "")
-        else:
-            continue
-        if role in ("user", "human") and content:
-            all_user_text += " " + content
-    all_user_text = all_user_text.lower()
+    all_user_text = " ".join(user_messages(chat_history)).lower()
 
     signals = set()
     for signal_name, pattern in _BUYING_SIGNAL_PATTERNS.items():

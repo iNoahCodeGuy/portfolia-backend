@@ -9,6 +9,8 @@ import logging
 import re
 from typing import List, Dict, Any
 
+from assistant.state.messages import format_history_for_prompt
+
 logger = logging.getLogger(__name__)
 
 class ResponseGenerator:
@@ -104,53 +106,22 @@ class ResponseGenerator:
             ]
             is_self_ref = any(kw in query_lower for kw in _self_ref_keywords)
 
-            if is_self_ref:
-                # Full history (up to 20 messages), larger truncation for assistant
-                recent_history = chat_history[-20:] if len(chat_history) > 20 else chat_history
-                truncate_len = 600
-            else:
-                # Default: last 4 messages (2 exchanges), 300-char truncation
-                recent_history = chat_history[-4:] if len(chat_history) > 4 else chat_history
-                truncate_len = 300
+            # Self-referential questions ("how did you answer that?") need the
+            # whole conversation to point at; everything else needs two
+            # exchanges of context and nothing more.
+            limit, truncate_len = (20, 600) if is_self_ref else (4, 300)
+            transcript = format_history_for_prompt(
+                chat_history, limit=limit, truncate=truncate_len
+            )
 
-            history_parts = []
-            for msg in recent_history:
-                # Handle both LangChain message format (type: "human"/"ai") and simple dict format (role: "user"/"assistant")
-                msg_role = None
-                msg_content = None
-
-                try:
-                    if isinstance(msg, dict):
-                        if "type" in msg:
-                            if msg["type"] == "human":
-                                msg_role = "user"
-                            elif msg["type"] == "ai":
-                                msg_role = "assistant"
-                        elif "role" in msg:
-                            msg_role = msg["role"]
-
-                        if "content" in msg:
-                            msg_content = msg["content"]
-                        elif hasattr(msg, "content"):
-                            msg_content = getattr(msg, "content", None)
-
-                    if msg_role == "user" and msg_content:
-                        history_parts.append(f"User: {msg_content}")
-                    elif msg_role == "assistant" and msg_content:
-                        content = msg_content[:truncate_len] + "..." if len(msg_content) > truncate_len else msg_content
-                        history_parts.append(f"Assistant: {content}")
-                except Exception as msg_err:
-                    logger.debug(f"Skipping malformed chat_history message: {type(msg_err).__name__}")
-                    continue
-            if history_parts:
+            if transcript:
                 if is_self_ref:
                     history_context = (
                         "\n\nFULL CONVERSATION SO FAR (use this to reference specific "
-                        "exchanges when explaining how you work):\n"
-                        + "\n".join(history_parts) + "\n"
+                        "exchanges when explaining how you work):\n" + transcript + "\n"
                     )
                 else:
-                    history_context = "\n\nPrevious conversation:\n" + "\n".join(history_parts) + "\n"
+                    history_context = "\n\nPrevious conversation:\n" + transcript + "\n"
 
         # Add extra instructions if provided (for display intelligence)
         instruction_addendum = ""

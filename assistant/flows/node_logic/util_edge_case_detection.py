@@ -18,6 +18,14 @@ from typing import Dict, Any, List, Tuple, Optional
 from collections import Counter
 
 from assistant.state.conversation_state import ConversationState
+from assistant.state.messages import (
+    ASSISTANT,
+    USER,
+    assistant_messages as assistant_message_texts,
+    iter_messages,
+    last_user_message,
+    user_messages as user_message_texts,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -262,15 +270,9 @@ def _get_answer_after_query(chat_history: list, query_index: int) -> str:
         The assistant's answer content, or empty string if not found
     """
     # Look for the next assistant message after the query
-    for i in range(query_index + 1, len(chat_history)):
-        msg = chat_history[i]
-        if isinstance(msg, dict):
-            role = msg.get("role") or msg.get("type", "")
-            if role in ("assistant", "ai"):
-                return msg.get("content", "")
-        elif hasattr(msg, "type"):
-            if msg.type == "ai" or getattr(msg, "role", None) == "assistant":
-                return getattr(msg, "content", "")
+    for role, content in iter_messages(chat_history[query_index + 1:]):
+        if role == ASSISTANT:
+            return content
     return ""
 
 
@@ -395,18 +397,14 @@ def _detect_reformulation_loop(chat_history: list, threshold: float = 0.2) -> bo
         return False
 
     # Get last 2-3 user messages with their indices (changed from 3)
+    window_start = max(0, len(chat_history) - 6)
     user_messages = []
     user_message_indices = []
-    for i, msg in enumerate(chat_history[-6:]):  # Look at recent history
-        actual_index = len(chat_history) - 6 + i if len(chat_history) >= 6 else i
-        if isinstance(msg, dict):
-            if msg.get("role") == "user" or msg.get("type") == "human":
-                user_messages.append(msg.get("content", ""))
-                user_message_indices.append(actual_index)
-        elif hasattr(msg, "type") and (msg.type == "human" or getattr(msg, "role", None) == "user"):
-            content = getattr(msg, "content", str(msg))
-            user_messages.append(content)
-            user_message_indices.append(actual_index)
+    for offset, message in enumerate(chat_history[window_start:]):
+        normalized = next(iter_messages([message]), None)
+        if normalized and normalized[0] == USER:
+            user_messages.append(normalized[1])
+            user_message_indices.append(window_start + offset)
 
     # Keep last 2 messages and their indices
     if len(user_messages) > 2:
@@ -569,23 +567,8 @@ def _detect_conversation_loop(chat_history: list) -> bool:
 
     # Check for repeated Q&A patterns
     # Extract user and assistant messages in order
-    user_messages = []
-    assistant_messages = []
-
-    for msg in chat_history:
-        if isinstance(msg, dict):
-            role = msg.get("role", "")
-            content = msg.get("content", "")
-            if role == "user" or msg.get("type") == "human":
-                user_messages.append(content)
-            elif role == "assistant" or msg.get("type") == "ai":
-                assistant_messages.append(content)
-        elif hasattr(msg, "type"):
-            content = getattr(msg, "content", str(msg))
-            if msg.type == "human":
-                user_messages.append(content)
-            elif msg.type == "ai":
-                assistant_messages.append(content)
+    user_messages = user_message_texts(chat_history)
+    assistant_messages = assistant_message_texts(chat_history)
 
     # Create Q&A pairs (assume they alternate)
     qa_pairs = []
@@ -623,17 +606,9 @@ def _has_ambiguous_pronouns(query: str, chat_history: list) -> bool:
         return False
 
     # Check if we can resolve from recent context
-    recent_context = []
-    for msg in chat_history[-4:]:
-        if isinstance(msg, dict):
-            content = msg.get("content", "")
-        elif hasattr(msg, "content"):
-            content = msg.content
-        else:
-            content = str(msg)
-        recent_context.append(content)
-
-    recent_text = " ".join(recent_context).lower()
+    recent_text = " ".join(
+        content for _, content in iter_messages(chat_history[-4:])
+    ).lower()
 
     # Simple heuristic: if pronoun appears but no clear referent in recent context
     # This is a simplified check - could be enhanced with NER
@@ -683,14 +658,10 @@ def _detect_intent_drift(query: str, chat_history: list) -> bool:
     current_topic = _get_current_topic(query)
 
     # Get topics of previous queries
-    previous_topics = []
-    for msg in chat_history[-4:]:
-        if isinstance(msg, dict) and msg.get("role") == "user":
-            content = msg.get("content", "")
-            previous_topics.append(_get_current_topic(content))
-        elif hasattr(msg, "type") and msg.type == "human":
-            content = getattr(msg, "content", "")
-            previous_topics.append(_get_current_topic(content))
+    previous_topics = [
+        _get_current_topic(content)
+        for content in user_message_texts(chat_history[-4:])
+    ]
 
     # If current topic is very different from previous topics
     if previous_topics and current_topic:
@@ -741,18 +712,7 @@ def _get_previous_topic(chat_history: list) -> str:
     Returns:
         Topic identifier from last user message
     """
-    if not chat_history:
-        return "general"
-
-    last_user_msg = None
-    for msg in reversed(chat_history):
-        if isinstance(msg, dict) and msg.get("role") == "user":
-            last_user_msg = msg.get("content", "")
-            break
-        elif hasattr(msg, "type") and msg.type == "human":
-            last_user_msg = getattr(msg, "content", "")
-            break
-
+    last_user_msg = last_user_message(chat_history)
     if last_user_msg:
         return _get_current_topic(last_user_msg)
     return "general"

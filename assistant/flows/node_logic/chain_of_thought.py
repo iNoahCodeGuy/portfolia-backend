@@ -24,6 +24,11 @@ import time
 from typing import Dict, Any, Optional, Tuple, List
 
 from assistant.state.conversation_state import ConversationState
+from assistant.state.messages import (
+    format_history_for_prompt,
+    last_assistant_message,
+    user_messages,
+)
 from assistant.core.rag_engine import RagEngine
 
 logger = logging.getLogger(__name__)
@@ -618,29 +623,8 @@ def detect_confusion_signals(query: str, chat_history: list) -> Dict[str, Any]:
 # ============================================================================
 
 def _format_history_for_reasoning(chat_history: list) -> str:
-    """Format chat history for reasoning prompt."""
-    if not chat_history:
-        return ""
-
-    parts = []
-    recent = chat_history[-6:]  # Last 3 exchanges
-
-    for msg in recent:
-        if isinstance(msg, dict):
-            # Handle both LangChain format (type) and simple dict format (role)
-            role = msg.get("role") or msg.get("type")
-            if role == "human":
-                role = "user"
-            elif role == "ai":
-                role = "assistant"
-
-            content = msg.get("content", "")
-            if content:
-                # Truncate for token efficiency
-                truncated = content[:200] + "..." if len(content) > 200 else content
-                parts.append(f"{role.upper()}: {truncated}")
-
-    return "\n".join(parts)
+    """Format chat history for the reasoning prompt (last 3 exchanges)."""
+    return format_history_for_prompt(chat_history, limit=6, truncate=200)
 
 
 def _format_chunks_for_context(chunks: list, max_chunk_chars: int = 2000, max_total_chars: int = 10000) -> str:
@@ -750,29 +734,13 @@ def _get_default_reasoning(query: str) -> Dict[str, Any]:
 
 def _get_last_assistant_response(chat_history: list) -> Optional[str]:
     """Get the most recent assistant response."""
-    for msg in reversed(chat_history):
-        if isinstance(msg, dict):
-            role = msg.get("role") or msg.get("type")
-            if role in ("assistant", "ai"):
-                return msg.get("content", "")
-    return None
+    return last_assistant_message(chat_history) or None
 
 
 def _get_last_user_query(chat_history: list) -> Optional[str]:
     """Get the previous user query (not the current one)."""
-    user_msgs = []
-    for msg in chat_history:
-        if isinstance(msg, dict):
-            role = msg.get("role") or msg.get("type")
-            if role in ("user", "human"):
-                content = msg.get("content", "")
-                if content:
-                    user_msgs.append(content)
-
-    # Return second-to-last if exists
-    if len(user_msgs) >= 2:
-        return user_msgs[-2]
-    return None
+    user_msgs = [c for c in user_messages(chat_history) if c]
+    return user_msgs[-2] if len(user_msgs) >= 2 else None
 
 
 def _simple_similarity(s1: str, s2: str) -> float:

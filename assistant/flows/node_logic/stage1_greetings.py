@@ -14,6 +14,8 @@ Usage:
         pass
 """
 
+from assistant.state.messages import assistant_messages
+
 
 def is_first_turn(chat_history: list) -> bool:
     """Check if this is the first turn of the conversation.
@@ -24,26 +26,7 @@ def is_first_turn(chat_history: list) -> bool:
     Returns:
         True if this is the first user query (no assistant messages yet)
     """
-    if not chat_history:
-        return True
-
-    # Check if there are any assistant messages
-    # Handle both dict format ({"role": "assistant"}) and LangGraph message format (type="ai")
-    assistant_messages = []
-    for msg in chat_history:
-        # Try dict format first
-        if isinstance(msg, dict):
-            if msg.get("role") == "assistant" or msg.get("type") == "ai":
-                assistant_messages.append(msg)
-        # Handle LangGraph message objects (Pydantic models)
-        elif hasattr(msg, "type"):
-            if msg.type == "ai" or getattr(msg, "role", None) == "assistant":
-                assistant_messages.append(msg)
-        # Fallback: check for "role" attribute
-        elif hasattr(msg, "role") and msg.role == "assistant":
-            assistant_messages.append(msg)
-
-    return len(assistant_messages) == 0
+    return not assistant_messages(chat_history)
 
 
 def should_show_greeting(query: str, chat_history: list) -> bool:
