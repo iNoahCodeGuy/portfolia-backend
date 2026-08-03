@@ -26,6 +26,11 @@ import re
 from typing import Dict, Any, List
 
 from assistant.state.conversation_state import ConversationState
+from assistant.state.messages import (
+    iter_messages,
+    last_assistant_message,
+    last_user_message,
+)
 from assistant.core.rag_engine import RagEngine
 from assistant.observability.langsmith_tracer import create_custom_span
 from assistant.flows.node_logic.util_conversational_edge_case_handler import generate_edge_case_response
@@ -34,6 +39,7 @@ from assistant.retrieval.retrieval_constants import (
     RETRIEVAL_SIMILARITY_THRESHOLD,
 )
 from assistant.utils.personality_injection import should_include_personality
+from assistant.flows.node_logic.util_self_knowledge import mentions_own_architecture
 
 logger = logging.getLogger(__name__)
 
@@ -95,49 +101,6 @@ def _clean_chunk_qa_format(content: str) -> str:
     return result if result else content
 
 
-def _extract_mentioned_files(chat_history: List[Dict]) -> List[str]:
-    """Extract code file paths mentioned in previous conversation turns.
-
-    This function identifies files that were discussed in previous turns,
-    enabling hierarchical context selection that prioritizes mentioned files.
-
-    Args:
-        chat_history: List of message dicts with 'role' and 'content' keys
-
-    Returns:
-        List of unique file paths mentioned in conversation
-
-    Example:
-        >>> chat_history = [
-        ...     {"role": "user", "content": "show me retrieval_nodes.py"},
-        ...     {"role": "assistant", "content": "Here's retrieval_nodes.py..."}
-        ... ]
-        >>> _extract_mentioned_files(chat_history)
-        ['retrieval_nodes.py']
-    """
-    mentioned_files = []
-    for msg in chat_history:
-        # Extract content from messages (support both dict format and LangGraph message objects)
-        if isinstance(msg, dict):
-            content = msg.get("content", "").lower()
-        elif hasattr(msg, "content"):
-            content = msg.content.lower() if hasattr(msg, "content") else ""
-        else:
-            content = ""
-        # Extract file paths from mentions (e.g., "retrieval_nodes.py", "stage4_retrieval")
-        file_patterns = [
-            r'([a-z_]+\.py)',  # Python files
-            r'(stage\d+_[a-z_]+)',  # Stage modules
-            r'(assistant/[a-z_/]+\.py)',  # Full paths
-            r'([a-z_]+_nodes\.py)',  # Node files
-            r'([a-z_]+_retriever\.py)',  # Retriever files
-        ]
-        for pattern in file_patterns:
-            matches = re.findall(pattern, content)
-            mentioned_files.extend(matches)
-    return list(set(mentioned_files))  # Deduplicate
-
-
 def _extract_topic_words(query: str) -> List[str]:
     """Extract key topic words from a query (excluding stop words).
 
@@ -197,42 +160,6 @@ def _check_chunk_relevance(chunks: List[Dict], query: str) -> bool:
     return False
 
 
-def _build_retrieval_hints(active_subcategories: List[str]) -> List[str]:
-    """Map active technical subcategories to preferred retrieval sources.
-
-    This helper translates user interest signals into concrete KB/code targets:
-    - stack_depth → technical_kb.csv (framework/library choices)
-    - architecture_depth → architecture_kb.csv + conversation_flow.py
-    - data_pipeline_depth → pgvector_retriever.py + RAG docs
-    - state_management_depth → conversation_state.py + state patterns
-
-    Args:
-        active_subcategories: List of subcategory names (without "_score" suffix)
-
-    Returns:
-        List of retrieval source hints (KB names, file patterns)
-
-    Example:
-        >>> _build_retrieval_hints(["stack_depth", "architecture_depth"])
-        ["technical_kb.csv", "architecture_kb.csv", "conversation_flow.py"]
-    """
-    hints = []
-
-    if "stack_depth" in active_subcategories:
-        hints.extend(["technical_kb.csv", "requirements.txt", "imports_kb.csv"])
-
-    if "architecture_depth" in active_subcategories:
-        hints.extend(["architecture_kb.csv", "conversation_flow.py", "system design"])
-
-    if "data_pipeline_depth" in active_subcategories:
-        hints.extend(["pgvector_retriever.py", "rag_engine.py", "RAG pipeline", "retrieval"])
-
-    if "state_management_depth" in active_subcategories:
-        hints.extend(["conversation_state.py", "conversation_nodes.py", "LangGraph state"])
-
-    return hints
-
-
 def retrieve_chunks(state: ConversationState, rag_engine: RagEngine, top_k: int = 4) -> Dict[str, Any]:
     """Retrieve relevant KB chunks using RAG engine (pgvector) with subcategory boosting.
 
@@ -285,26 +212,15 @@ def retrieve_chunks(state: ConversationState, rag_engine: RagEngine, top_k: int 
         state["retrieval_metadata"] = {"error": "no_query"}
         return state
 
-    metadata = state.setdefault("analytics_metadata", {})
-
-    # Extract active technical subcategories for retrieval hints
-    active_subcats = metadata.get("technical_subcategories", [])
-
-    # Build retrieval hints for targeted source selection
-    retrieval_hints = _build_retrieval_hints(active_subcats)
-    if retrieval_hints:
-        metadata["retrieval_source_hints"] = retrieval_hints
-        logger.info("Retrieval targeting: %s", ", ".join(retrieval_hints))
-
-    # Hierarchical context selection: extract mentioned files from conversation
-    chat_history = state.get("chat_history", [])
-    mentioned_files = _extract_mentioned_files(chat_history) if chat_history else []
-    if mentioned_files:
-        metadata["mentioned_files"] = mentioned_files
-        logger.debug(f"Files mentioned in conversation: {mentioned_files}")
+    # Named `analytics` rather than `metadata`: the loop below binds a local
+    # `metadata` per chunk, and the previous shared name meant retrieval_count
+    # and avg_similarity were written into the last chunk's metadata dict
+    # instead of analytics.
+    analytics = state.setdefault("analytics_metadata", {})
 
     # Adaptive top_k based on conversation length and query complexity
     # Later turns need more context to build on previous discussion
+    chat_history = state.get("chat_history", [])
     original_top_k = top_k
     if len(chat_history) >= 6:  # 3+ turns
         top_k = min(8, top_k + 2)  # More context for later turns
@@ -313,11 +229,7 @@ def retrieve_chunks(state: ConversationState, rag_engine: RagEngine, top_k: int 
         top_k = max(3, top_k - 1)  # Less context for early turns
         logger.debug(f"Decreased top_k from {original_top_k} to {top_k} (early turn)")
 
-    # File-level prioritization for code-related queries
     query_lower = query.lower()
-    if "code" in query_lower or "retrieval" in query_lower or "implementation" in query_lower:
-        metadata["file_priority"] = True  # Boost codebase chunks
-        logger.debug("File priority enabled for code-related query")
 
     # Determine if personality context would add value
     role = state.get("role", "")
@@ -329,15 +241,12 @@ def retrieve_chunks(state: ConversationState, rag_engine: RagEngine, top_k: int 
 
     # Track personality usage in analytics
     if include_personality:
-        metadata["has_personality_context"] = True
+        analytics["has_personality_context"] = True
         logger.debug("Including personality context in retrieval")
 
     with create_custom_span("retrieve_chunks", {
         "query": query[:120],
         "top_k": top_k,
-        "active_subcategories": active_subcats,
-        "source_hints": retrieval_hints,
-        "mentioned_files": mentioned_files,
         "include_personality": include_personality
     }):
         try:
@@ -391,7 +300,7 @@ def retrieve_chunks(state: ConversationState, rag_engine: RagEngine, top_k: int 
                     scores.append(similarity if isinstance(similarity, (int, float)) else 0.0)
 
             state["retrieval_scores"] = scores
-            metadata["retrieval_count"] = len(normalized)
+            analytics["retrieval_count"] = len(normalized)
 
             # Boost career_kb chunks for background/career queries
             # This ensures queries about Noah's background prioritize career_kb over personality_kb
@@ -416,7 +325,7 @@ def retrieve_chunks(state: ConversationState, rag_engine: RagEngine, top_k: int 
 
             if scores:
                 avg_similarity = sum(scores) / len(scores)
-                metadata["avg_similarity"] = round(avg_similarity, 3)
+                analytics["avg_similarity"] = round(avg_similarity, 3)
                 logger.info(
                     "Retrieved %s chunks, avg_similarity=%.3f",
                     len(state["retrieved_chunks"]),
@@ -502,7 +411,7 @@ def retrieve_chunks(state: ConversationState, rag_engine: RagEngine, top_k: int 
 
                 state["retrieved_chunks"] = diversified
                 state["retrieval_scores"] = [c.get("similarity", 0.0) for c in diversified]
-                metadata["post_rank_count"] = len(diversified)
+                analytics["post_rank_count"] = len(diversified)
 
                 if len(diversified) < len(normalized):
                     logger.info("Deduplicated %d → %d chunks", len(normalized), len(diversified))
@@ -511,7 +420,7 @@ def retrieve_chunks(state: ConversationState, rag_engine: RagEngine, top_k: int 
                 if not _check_chunk_relevance(diversified, query):
                     logger.warning(f"Retrieved chunks don't match query topic: {query[:50]}")
                     state["retrieval_topic_mismatch"] = True
-                    metadata["retrieval_topic_mismatch"] = True
+                    analytics["retrieval_topic_mismatch"] = True
 
         except Exception as e:
             logger.error(
@@ -522,21 +431,8 @@ def retrieve_chunks(state: ConversationState, rag_engine: RagEngine, top_k: int 
             )
             state["retrieved_chunks"] = []
             state["retrieval_scores"] = []
-            metadata["retrieval_error"] = str(e)
+            analytics["retrieval_error"] = str(e)
 
-    return state
-
-
-def re_rank_and_dedup(state: ConversationState) -> ConversationState:
-    """DEPRECATED: No-op for backward compatibility.
-
-    Logic merged into retrieve_chunks() for streamlined single-pass retrieval.
-    This function now does nothing since MMR diversification happens automatically
-    during chunk retrieval.
-
-    Kept for import compatibility only. New code should rely on retrieve_chunks()
-    to handle both search and deduplication.
-    """
     return state
 
 
@@ -604,67 +500,6 @@ def validate_grounding(
         )
     else:
         state["clarification_needed"] = False
-
-    return state
-
-
-def validate_retrieval_relevance(state: ConversationState) -> ConversationState:
-    """Check if retrieved chunks match query intent keywords.
-
-    Quality gate that detects when retrieval results don't match the query intent.
-    This helps identify cases where the query was misunderstood or retrieval
-    failed to find relevant content.
-
-    Performance: <1ms (keyword matching only)
-
-    Design Principles:
-    - Defensibility: Early detection of retrieval mismatches
-    - Observability: Logs when chunks don't match intent
-    - SRP: Only validates retrieval relevance, doesn't modify chunks
-
-    Args:
-        state: ConversationState with query and retrieved_chunks
-
-    Returns:
-        Updated state with retrieval_quality_warning if chunks don't match intent
-
-    Example:
-        >>> state = {"query": "customer support", "retrieved_chunks": [...]}
-        >>> validate_retrieval_relevance(state)
-        >>> state.get("retrieval_quality_warning")
-        "chunks_dont_match_intent"
-    """
-    query = state.get("query", "").lower()
-    chunks = state.get("retrieved_chunks", [])
-
-    if not query or not chunks:
-        return state
-
-    # Extract intent keywords (words > 3 chars, excluding common words)
-    common_words = {"what", "how", "when", "where", "why", "who", "this", "that", "with", "from", "have", "does"}
-    intent_keywords = [
-        w for w in query.split()
-        if len(w) > 3 and w not in common_words
-    ]
-
-    if not intent_keywords:
-        # Query too short to extract intent
-        return state
-
-    # Check if any chunk contains intent keywords
-    relevant_chunks = 0
-    for chunk in chunks:
-        content = chunk.get("content", "").lower() if isinstance(chunk, dict) else str(chunk).lower()
-        if any(keyword in content for keyword in intent_keywords):
-            relevant_chunks += 1
-
-    # If NO chunks match intent, flag as quality issue
-    if relevant_chunks == 0:
-        state["retrieval_quality_warning"] = "chunks_dont_match_intent"
-        logger.warning(
-            f"No chunks match query intent. Query: {query[:50]}, "
-            f"Intent keywords: {intent_keywords[:5]}"
-        )
 
     return state
 
@@ -860,18 +695,8 @@ def handle_grounding_gap(state: ConversationState) -> ConversationState:
     # query from state["query"]. For continuations like "yes" → "Go deeper
     # on this topic: How do you work?", the chat_history has "yes" (no
     # keywords) but state["query"] has the expanded version (has keywords).
-    _sk_query_from_history = ""
     chat_history = state.get("chat_history", [])
-    if chat_history:
-        for msg in reversed(chat_history):
-            if isinstance(msg, dict) and msg.get("role") == "user":
-                _sk_query_from_history = msg.get("content", "")
-                if _sk_query_from_history:
-                    break
-            elif hasattr(msg, "type") and msg.type == "human":
-                _sk_query_from_history = msg.content if hasattr(msg, "content") else ""
-                if _sk_query_from_history:
-                    break
+    _sk_query_from_history = last_user_message(chat_history)
     _sk_query_from_state = state.get("query", "") or state.get("original_query", "") or ""
 
     # Match keywords against the CURRENT query only. At stage4 time the last
@@ -882,47 +707,12 @@ def handle_grounding_gap(state: ConversationState) -> ConversationState:
     # state's query fields are empty; continuations are covered by the state
     # side, which carries the expanded query ("yes" → "Go deeper on: …").
     _sk_query_lower = (_sk_query_from_state or _sk_query_from_history).lower()
-    # NOTE: The is_self_referential flag (set in stage1) is the primary path for
-    # "tell me about you", "how do you work", etc. This keyword fallback only
-    # catches queries the flag misses. Keywords must be SPECIFIC to Portfolia's
-    # architecture — broad words like "built", "error", "github" match normal
-    # project/career queries and cause false-positive self-knowledge injection.
-    self_knowledge_keywords = [
-        # Architecture-specific terms (unlikely in normal project queries)
-        "retrieval pipeline", "pipeline architecture", "rag pipeline",
-        "langgraph", "pgvector", "embedding model", "vector search",
-        "22 node", "22-node", "node pipeline",
-        "how do you work", "how you work", "how you were built", "how this works",
-        "how does your", "how were you built", "how are you built",
-        "how does this assistant", "how does this chatbot", "how does portfolia",
-        "what model do you use", "which model", "your tech stack",
-        "supabase", "intent classification",
-        "similarity threshold", "hallucination check", "grounding validation",
-        "crush flow", "crush state machine",
-        "how do you handle error", "graceful degradation",
-        "self-knowledge", "self knowledge", "bounded memory",
-        "stage 1", "stage 2", "stage 3", "stage 4", "stage 5", "stage 6", "stage 7",
-        "tell me about your pipeline", "explain your architecture",
-        # Self-referential markers (belt-and-suspenders with stage1)
-        "about you", "about yourself", "tell me about you", "yourself",
-        "who are you", "what are you", "describe yourself", "explain yourself",
-        "your design", "your system",
-        # Personality / behavior questions
-        "your personality", "your voice", "your tone", "who designed you",
-        "your behavior", "why don't you", "why aren't you", "your style",
-        "how do you decide", "your purpose", "what are you for",
-        # Meta / limitations questions
-        "your limitation", "your limitations", "what can't you do",
-        "what cant you do", "what are you bad at", "what don't you know",
-        "what dont you know", "what can you not do",
-        # Data handling / privacy questions
-        "your data", "my data", "collect data", "store data", "track data",
-        "my information", "do you collect", "do you track", "do you store",
-        "what data do you", "what information do you",
-        "what do you store", "what do you collect", "what do you track",
-        "privacy", "cookies",
-    ]
-    if any(kw in _sk_query_lower for kw in self_knowledge_keywords):
+    # The is_self_referential flag (set in stage1) is the primary path.
+    # This keyword fallback catches queries that name Portfolia's machinery
+    # without addressing her directly ("what similarity threshold?").
+    # Both questions are answered by one vocabulary in util_self_knowledge,
+    # so the fallback can no longer drift away from the routing decision.
+    if mentions_own_architecture(_sk_query_lower):
         logger.info(
             f"🧠 Self-knowledge query detected (keyword match): '{_sk_query_lower[:60]}' — "
             f"injecting self-knowledge chunk"
@@ -937,12 +727,8 @@ def handle_grounding_gap(state: ConversationState) -> ConversationState:
     # Some edge cases describe the QUERY's shape, not the system's ability to
     # answer it. When retrieval grounds an answer anyway, the grounded answer
     # wins: weakness questions get the honest KB answer (persona spec;
-    # career_kb.csv carries the entry, retrievable once re-embedded), and
-    # "what's Noah working on now?" gets the KB answer instead of a staleness
-    # deflection. Deliberately NOT extended to hypothetical_query — a grounded
-    # match for "what if Noah worked at Google" is coincidental retrieval, and
-    # deflecting hypotheticals is correct regardless of similarity score.
-    _grounded_answer_wins = ("negative_query", "temporal_confusion")
+    # career_kb.csv carries the entry).
+    _grounded_answer_wins = ("negative_query",)
     if (
         state.get("edge_case_type") in _grounded_answer_wins
         and state.get("grounding_status") == "ok"
@@ -972,20 +758,10 @@ def handle_grounding_gap(state: ConversationState) -> ConversationState:
         # Normal grounding gap (insufficient context, still on-topic)
         # Extract query from chat_history as PRIMARY source (most reliable)
         # State fields get lost in the pipeline, but chat_history persists
-        query = ""
         chat_history = state.get("chat_history", [])
-        if chat_history:
-            for msg in reversed(chat_history):
-                if isinstance(msg, dict) and msg.get("role") == "user":
-                    query = msg.get("content", "")
-                    if query:
-                        logger.info(f"Extracted query from chat_history: '{query[:50]}'")
-                        break
-                elif hasattr(msg, "type") and msg.type == "human":
-                    query = msg.content if hasattr(msg, "content") else ""
-                    if query:
-                        logger.info(f"Extracted query from chat_history: '{query[:50]}'")
-                        break
+        query = last_user_message(chat_history)
+        if query:
+            logger.info(f"Extracted query from chat_history: '{query[:50]}'")
 
         # Fallback to state fields if chat_history didn't work
         if not query:
@@ -1005,26 +781,13 @@ def handle_grounding_gap(state: ConversationState) -> ConversationState:
         # for these, generate a brief contextual acknowledgment instead of
         # the generic fallback.
         _GREETING_MENU_INDICATORS = ("1️⃣", "2️⃣", "3️⃣", "4️⃣", "what brings you here")
-        _last_assistant_msg = ""
-        _last_assistant_had_question = False
-        for msg in reversed(chat_history):
-            _role = ""
-            _content = ""
-            if isinstance(msg, dict):
-                _role = msg.get("role") or msg.get("type", "")
-                _content = msg.get("content", "")
-            elif hasattr(msg, "content"):
-                _role = getattr(msg, "type", "") or getattr(msg, "role", "")
-                _content = getattr(msg, "content", "")
-            if _role in ("assistant", "ai") and _content:
-                _last_assistant_msg = _content
-                # Greeting/menu messages always contain "?" but are not
-                # genuine follow-up questions — exclude them
-                if any(ind in _content.lower() for ind in _GREETING_MENU_INDICATORS):
-                    _last_assistant_had_question = False
-                else:
-                    _last_assistant_had_question = "?" in _content
-                break
+        _last_assistant_msg = last_assistant_message(chat_history)
+        # Greeting/menu messages always contain "?" but are not genuine
+        # follow-up questions — exclude them
+        _is_menu = any(
+            ind in _last_assistant_msg.lower() for ind in _GREETING_MENU_INDICATORS
+        )
+        _last_assistant_had_question = bool(_last_assistant_msg) and not _is_menu and "?" in _last_assistant_msg
 
         _word_count = len(query.split()) if query else 0
         _has_question_mark = "?" in query if query else False
@@ -1045,23 +808,11 @@ def handle_grounding_gap(state: ConversationState) -> ConversationState:
                 client = Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
 
                 # Build a mini-prompt with conversation context
-                _context_messages = []
-                # Include last 2 assistant messages + user reply for context
-                _recent = []
-                for msg in reversed(chat_history[-6:]):
-                    _r = ""
-                    _c = ""
-                    if isinstance(msg, dict):
-                        _r = msg.get("role") or msg.get("type", "")
-                        _c = msg.get("content", "")
-                    elif hasattr(msg, "content"):
-                        _r = getattr(msg, "type", "") or getattr(msg, "role", "")
-                        _c = getattr(msg, "content", "")
-                    if _r and _c:
-                        api_role = "assistant" if _r in ("assistant", "ai") else "user"
-                        _recent.append({"role": api_role, "content": _c[:500]})
-                _recent.reverse()
-                _context_messages = _recent
+                _context_messages = [
+                    {"role": role, "content": content[:500]}
+                    for role, content in iter_messages(chat_history[-6:])
+                    if content
+                ]
                 _context_messages.append({"role": "user", "content": query})
 
                 _ack_response = client.messages.create(

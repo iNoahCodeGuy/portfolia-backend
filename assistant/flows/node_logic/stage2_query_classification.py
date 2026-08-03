@@ -29,6 +29,11 @@ from typing import Dict, Any
 # Import NEW TypedDict state (Phase 3A migration)
 from assistant.state.conversation_state import ConversationState
 from assistant.flows.node_logic.util_edge_case_detection import detect_edge_cases
+from assistant.state.messages import (
+    assistant_messages,
+    count_user_messages,
+    iter_messages,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -140,7 +145,7 @@ AMBIGUOUS_QUERIES = {
     },
     "architecture": {
         "options": ["frontend", "backend", "data layer", "full stack overview"],
-        "context": "Portfolia's architecture (Next.js frontend on Vercel, FastAPI backend on Railway, Supabase pgvector data)"
+        "context": "Portfolia's architecture (FastAPI backend on Railway, Supabase pgvector for retrieval, Next.js frontend)"
     },
     "show me how you work": {
         "options": ["code snippets", "data flow", "system diagram", "high-level explanation"],
@@ -371,7 +376,7 @@ def classify_intent(state: ConversationState) -> Dict[str, Any]:
         update["clarification_needed"] = False  # Menu selections are explicit
         logger.info(f"Menu selection detected: '{query}' → option {menu_choice}")
         # DEBUG: Verify state update will propagate
-        logger.info(f"✅ Menu choice SET in update dict: menu_choice={menu_choice}, query_type={update['query_type']}")
+        logger.debug(f"Menu choice set: {menu_choice} (query_type={update['query_type']})")
         state.update(update)
         return state
 
@@ -429,39 +434,16 @@ def classify_intent(state: ConversationState) -> Dict[str, Any]:
 
         update["requested_resources"] = requested_resources
 
-        # #region agent log - Initialize debug trace
-        debug_trace = state.get("_debug_trace", [])
-        debug_trace.append({"loc": "classify_intent:action_request", "msg": "Action request detected", "resources": requested_resources, "chat_history_len": len(state.get("chat_history", []))})
-        update["_debug_trace"] = debug_trace
-        # #endregion
-
         # Check if this is a REPEATED action request
         chat_history = state.get("chat_history", [])
-        is_repeated = False
-        if len(chat_history) >= 2:
-            # Look for previous action request with same resources
-            for i in range(len(chat_history) - 1, -1, -1):  # Check all previous messages
-                msg = chat_history[i]
-                msg_type = msg.get("type", "") if isinstance(msg, dict) else getattr(msg, "type", "")
-                if msg_type == "ai":
-                    prev_content = msg.get("content", "") if isinstance(msg, dict) else getattr(msg, "content", "")
-                    # Check if previous response contained resource links
-                    has_prev_resources = any(
-                        url in prev_content for url in [
-                            "github.com", "linkedin.com", "Resume", "Noah_Delacalzada"
-                        ]
-                    )
-                    if has_prev_resources:
-                        # #region agent log
-                        debug_trace.append({"loc": "classify_intent:repeated_action", "msg": "REPEATED action detected", "prev_msg_idx": i, "prev_content_preview": prev_content[:100]})
-                        update["_debug_trace"] = debug_trace
-                        # #endregion
-                        is_repeated = True
-                        break
-
+        # Repeated if any earlier answer already handed over the resources.
+        _RESOURCE_MARKERS = ("github.com", "linkedin.com", "Resume", "Noah_Delacalzada")
+        is_repeated = any(
+            marker in content
+            for content in assistant_messages(chat_history)
+            for marker in _RESOURCE_MARKERS
+        )
         update["is_repeated_action_request"] = is_repeated
-        debug_trace.append({"loc": "classify_intent:result", "is_repeated": is_repeated})
-        update["_debug_trace"] = debug_trace
 
         logger.info(f"Action request detected: '{query}' → resources: {requested_resources}")
         state.update(update)
@@ -511,16 +493,7 @@ def classify_intent(state: ConversationState) -> Dict[str, Any]:
         return state
 
     chat_history = state.get("chat_history", [])
-    # Count user messages (support both dict format and LangGraph message objects)
-    user_turns = 0
-    for msg in chat_history:
-        # Check dict format
-        if isinstance(msg, dict):
-            if msg.get("role") == "user" or msg.get("type") == "human":
-                user_turns += 1
-        # Check LangGraph message objects
-        elif hasattr(msg, "type") and (msg.type == "human" or getattr(msg, "role", None) == "user"):
-            user_turns += 1
+    user_turns = count_user_messages(chat_history)
 
     if user_turns:
         update["conversation_turn"] = user_turns
@@ -594,29 +567,9 @@ def classify_intent(state: ConversationState) -> Dict[str, Any]:
         update["code_display_requested"] = True
         update["query_type"] = "technical"
 
-    # PROACTIVE code detection - when code would clarify the answer for technical roles
-    # Per PROJECT_REFERENCE_OVERVIEW: "proactively displays code snippets when they clarify concepts"
-    # Per DATA_COLLECTION_AND_SCHEMA_REFERENCE: "If user is technical and seems unsure → proactively show code"
-    proactive_code_topics = [
-        # Implementation questions (even without "show me")
-        "implement", "build", "create", "develop", "write",
-        # Architecture/design questions that benefit from code
-        "rag pipeline", "vector search", "retrieval", "embedding", "orchestration",
-        "langgraph", "conversation flow", "node", "pipeline",
-        # Technical concepts best shown with code
-        "api route", "endpoint", "function", "class", "method",
-        "pgvector", "supabase query", "database", "migration",
-        "prompt engineering", "llm call", "generation",
-        # Patterns that need examples
-        "pattern", "approach", "technique", "strategy"
-    ]
-
-    # Only proactively show code for technical roles
-    if role in ["Software Developer", "Hiring Manager (technical)"]:
-        if any(topic in lowered for topic in proactive_code_topics):
-            update["code_would_help"] = True
-            update["query_type"] = "technical"
-            logger.info(f"Proactive code detection: query '{query}' would benefit from code examples")
+    # Proactive code detection was removed with the role-based pipeline: it
+    # gated on role values state["role"] can no longer hold, and the flag it
+    # set (code_would_help) had no consumer.
 
     # Import/stack explanation triggers (why did you choose X?)
     import_keywords = [
@@ -710,19 +663,9 @@ def classify_intent(state: ConversationState) -> Dict[str, Any]:
     # Strategy 2: Conversation context
     session_memory = state.get("session_memory", {})
     if chat_history and len(chat_history) >= 2:
-        # Extract content from messages (support both dict format and LangGraph message objects)
-        recent_contents = []
-        for msg in chat_history[-2:]:
-            # Check dict format first
-            if isinstance(msg, dict):
-                content = msg.get("content", "")
-            # Handle LangGraph message objects (Pydantic models)
-            elif hasattr(msg, "content"):
-                content = msg.content if hasattr(msg, "content") else ""
-            else:
-                content = ""
-            recent_contents.append(content)
-        recent_content = " ".join(recent_contents)
+        recent_content = " ".join(
+            content for _, content in iter_messages(chat_history[-2:])
+        )
         session_topics = session_memory.get("topics", []) if session_memory else []
         if any(topic in recent_content.lower() for topic in session_topics):
             confidence_scores["conversation_context"] = 0.9  # High if previous context exists

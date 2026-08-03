@@ -23,55 +23,12 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
-# ============================================================================
-# LOGGING CONFIGURATION
-# Set noisy HTTP/API loggers to WARNING to reduce debug noise
-# Keep assistant.* loggers at DEBUG for actual application debugging
-# ============================================================================
-def configure_logging():
-    """Configure logging levels to reduce noise from third-party libraries.
-
-    Sets these noisy loggers to WARNING:
-    - hpack: HTTP/2 header compression (very verbose)
-    - urllib3: HTTP client (connection details)
-    - anthropic._base_client: Anthropic API client (HTTP noise)
-    - langsmith: LangSmith tracing (verbose trace data)
-    - httpcore: HTTP core library
-    - httpx: HTTP client
-    - openai: OpenAI API client
-
-    Keeps assistant.* loggers at their default level for debugging.
-    """
-    # List of noisy loggers to silence
-    noisy_loggers = [
-        "hpack",
-        "urllib3",
-        "httpcore",
-        "httpx",
-        "anthropic",
-        "anthropic._base_client",
-        "langsmith",
-        "langsmith.client",
-        "langsmith.run_trees",
-        "openai",
-        "openai._base_client",
-    ]
-
-    for logger_name in noisy_loggers:
-        logging.getLogger(logger_name).setLevel(logging.WARNING)
-
-
-# Apply logging configuration on import
-configure_logging()
-
-
 @dataclass
 class SupabaseConfig:
     """Supabase configuration settings.
 
-    This replaces the CloudConfig from GCP implementation.
-    All configuration is driven by environment variables for
-    compatibility with both local development and Vercel deployment.
+    All configuration is driven by environment variables so the same code
+    runs locally and on Railway.
     """
 
     # Supabase connection
@@ -85,11 +42,6 @@ class SupabaseConfig:
 
     # Database settings
     database_name: str = "postgres"  # Default Supabase database
-
-    # Vector search settings
-    vector_dimensions: int = 1536  # OpenAI ada-002 embedding size
-    similarity_threshold: float = 0.7  # Minimum similarity for retrieval
-    top_k: int = 3  # Number of KB chunks to retrieve
 
     def __post_init__(self):
         """Validate required configuration."""
@@ -112,14 +64,13 @@ class SupabaseSettings:
     def __init__(self):
         """Initialize settings from environment variables.
 
-        This works seamlessly in:
-        - Local development (.env file)
-        - Vercel deployment (environment variables panel)
-        - Testing (mocked environment variables)
+        Works the same locally (.env file), on Railway (service variables),
+        and in tests (monkeypatched environment).
         """
-        # Detect environment
-        self.is_production = os.getenv("VERCEL_ENV") == "production"
-        self.is_vercel = os.getenv("VERCEL") == "1"
+        # Environment is declared explicitly. The previous VERCEL_ENV check
+        # never fired: the backend deploys on Railway, so production ran with
+        # is_production=False and therefore DEBUG-level logging.
+        self.is_production = os.getenv("APP_ENV", "development").lower() == "production"
 
         # Supabase configuration (strip whitespace to prevent header issues)
         self.supabase_config = SupabaseConfig(
@@ -139,7 +90,9 @@ class SupabaseSettings:
         # External services — the single place env vars for Twilio/Resend
         # are read; services take their config from these attributes.
         self.resend_api_key = os.getenv("RESEND_API_KEY", "").strip()
-        self.resend_from_email = os.getenv("RESEND_FROM_EMAIL", "noreply@yourdomain.com").strip()
+        # No placeholder default: an unset sender is a configuration error,
+        # not a reason to send from a domain nobody owns.
+        self.resend_from_email = os.getenv("RESEND_FROM_EMAIL", "").strip()
         self.admin_email = os.getenv("ADMIN_EMAIL", "").strip()
         self.twilio_account_sid = os.getenv("TWILIO_ACCOUNT_SID", "").strip()
         self.twilio_auth_token = os.getenv("TWILIO_AUTH_TOKEN", "").strip()
@@ -151,17 +104,12 @@ class SupabaseSettings:
         self.noah_phone = os.getenv("NOAH_PHONE_NUMBER", "").strip()
         self.frontend_url = os.getenv("FRONTEND_URL", "").strip()
 
-        # Application settings
-        self.youtube_fight_link = os.getenv(
-            "YOUTUBE_FIGHT_LINK",
-            "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
-        )
+        # Empty when unset: the fight-link block omits itself rather than
+        # serving a placeholder URL to a visitor.
+        self.youtube_fight_link = os.getenv("YOUTUBE_FIGHT_LINK", "").strip()
 
-        # Legacy compatibility (for existing code that expects these attributes)
-        self.api_key = self.openai_api_key
-        self.career_kb_path = "data/career_kb.csv"  # Still used for initial data load
-        self.vector_store_path = "vector_stores/"  # Deprecated but kept for compatibility
-        self.confessions_path = "data/confessions.csv"  # Confession storage path
+        # Path to the career CSV, still used by the migration script.
+        self.career_kb_path = "data/career_kb.csv"
 
     def validate_api_key(self):
         """Validate that OpenAI API key is present and properly formatted.
@@ -227,8 +175,8 @@ def configure_logging():
     """Configure production-ready logging for the application.
 
     Sets up logging with appropriate levels for different environments:
-    - Production (Vercel): INFO level (clean, essential logs only)
-    - Development (local): DEBUG level (verbose, helpful for debugging)
+    - Production (APP_ENV=production): INFO level
+    - Development: DEBUG level
 
     Log format includes timestamp, module name, level, and message for
     easy troubleshooting in both local terminal and Vercel function logs.
@@ -236,7 +184,7 @@ def configure_logging():
     Why this approach:
     - Uses Python's built-in logging (zero dependencies)
     - Environment-aware (auto-detects production vs development)
-    - Compatible with Vercel serverless stdout logs
+    - Writes to stdout, which Railway captures
     - Works with LangSmith observability (logs appear in traces)
 
     Usage:
@@ -254,7 +202,7 @@ def configure_logging():
         is_production = supabase_settings.is_production
     except NameError:
         # Settings not initialized yet, check env directly
-        is_production = os.getenv("VERCEL_ENV") == "production"
+        is_production = os.getenv("APP_ENV", "development").lower() == "production"
 
     # Set log level based on environment
     level = logging.INFO if is_production else logging.DEBUG
@@ -282,6 +230,10 @@ def configure_logging():
     # Reduce LangSmith tracing noise in production
     logging.getLogger("langsmith").setLevel(logging.ERROR if is_production else logging.WARNING)
     logging.getLogger("langsmith.client").setLevel(logging.ERROR if is_production else logging.WARNING)
+    logging.getLogger("langsmith.run_trees").setLevel(logging.ERROR if is_production else logging.WARNING)
+    logging.getLogger("anthropic").setLevel(logging.WARNING)
+    logging.getLogger("anthropic._base_client").setLevel(logging.WARNING)
+    logging.getLogger("openai._base_client").setLevel(logging.WARNING)
 
     # Keep assistant.* loggers at DEBUG in development for detailed debugging
     # In production, they'll inherit the root INFO level

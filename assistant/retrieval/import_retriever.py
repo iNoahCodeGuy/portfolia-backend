@@ -13,14 +13,24 @@ from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
-# Map roles to explanation tiers
-ROLE_TO_TIER = {
-    "Hiring Manager (technical)": "1",
-    "Hiring Manager (nontechnical)": "1",
-    "Software Developer": "2",
-    "Just looking around": "1",
-    "Looking to confess crush": "1",
+# Map entry paths to explanation depth. Keyed on role_mode (callers pass
+# whatever they hold; _tier_for_role normalizes first) — the old display-name
+# keys stopped being produced when the role vocabulary changed, so every
+# lookup missed and silently fell back to tier 1.
+_ROLE_MODE_TO_TIER = {
+    "software_developer": "2",
+    "enterprise_ai": "2",
+    "explorer": "1",
+    "casual": "1",
+    "confession": "1",
 }
+
+
+def _tier_for_role(role: str | None) -> str:
+    """Explanation tier for a role, accepting role_mode or display name."""
+    from assistant.flows.node_logic.stage2_role_routing import normalize_role
+
+    return _ROLE_MODE_TO_TIER.get(normalize_role(role or ""), "1")
 
 # Path to imports knowledge base - try multiple strategies for Vercel compatibility
 def _get_imports_kb_path() -> Path:
@@ -87,7 +97,7 @@ def get_import_explanation(
 
     # Determine tier from role if not explicitly provided
     if tier is None:
-        tier = ROLE_TO_TIER.get(role, "1")
+        tier = _tier_for_role(role)
 
     # Find matching import at specified tier
     for imp in imports:
@@ -115,7 +125,7 @@ def get_all_imports_for_role(role: str) -> List[Dict[str, str]]:
         List of import explanation dictionaries at appropriate tier
     """
     imports = _load_imports_kb()
-    tier = ROLE_TO_TIER.get(role, "1")
+    tier = _tier_for_role(role)
 
     # Get unique import names
     import_names = list(set(imp["import"] for imp in imports))
@@ -142,7 +152,7 @@ def search_import_explanations(query: str, role: str, top_k: int = 3) -> List[Di
         List of relevant import explanations
     """
     imports = _load_imports_kb()
-    tier = ROLE_TO_TIER.get(role, "1")
+    tier = _tier_for_role(role)
     lowered_query = query.lower()
 
     # Score each import by relevance

@@ -117,45 +117,6 @@ def get_langsmith_client():
         return None
 
 
-def trace_rag_call(func: Callable) -> Callable:
-    """Decorator to trace an entire RAG call (retrieve + generate).
-
-    Usage:
-        @trace_rag_call
-        def generate_answer(query: str) -> str:
-            # ... RAG logic
-            pass
-
-    Captures:
-    - Query text
-    - Retrieved chunks
-    - Generated answer
-    - Total latency
-    - Token usage (if available)
-    - Any errors
-    """
-    @wraps(func)
-    @traceable(name="rag_pipeline", run_type="chain")
-    def wrapper(*args, **kwargs):
-        start_time = time.time()
-
-        try:
-            result = func(*args, **kwargs)
-            latency_ms = int((time.time() - start_time) * 1000)
-
-            # Log success metrics
-            logger.debug(f"RAG call completed in {latency_ms}ms")
-
-            return result
-
-        except Exception as e:
-            latency_ms = int((time.time() - start_time) * 1000)
-            logger.error(f"RAG call failed after {latency_ms}ms: {e}")
-            raise
-
-    return wrapper
-
-
 def trace_retrieval(func: Callable) -> Callable:
     """Decorator to trace retrieval operations.
 
@@ -265,29 +226,6 @@ def trace_generation(func: Callable) -> Callable:
     return wrapper
 
 
-def log_trace_metadata(
-    run_id: str,
-    metadata: Dict[str, Any]
-) -> None:
-    """Add metadata to an existing trace.
-
-    Useful for adding evaluation metrics after the trace completes.
-
-    Args:
-        run_id: LangSmith run ID
-        metadata: Additional metadata to attach
-    """
-    client = get_langsmith_client()
-    if not client:
-        return
-
-    try:
-        client.update_run(run_id, extra=metadata)
-        logger.debug(f"Added metadata to trace {run_id}")
-    except Exception as e:
-        logger.error(f"Failed to add trace metadata: {e}")
-
-
 def create_custom_span(
     name: str,
     inputs: Dict[str, Any],
@@ -325,6 +263,6 @@ def create_custom_span(
 LANGSMITH_ENABLED = initialize_langsmith()
 
 if LANGSMITH_ENABLED:
-    logger.info("✅ LangSmith tracing enabled")
+    logger.info("LangSmith tracing enabled")
 else:
     logger.info("❌ LangSmith tracing disabled (install langsmith and set LANGCHAIN_TRACING_V2=true)")

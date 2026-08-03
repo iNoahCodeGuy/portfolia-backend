@@ -16,28 +16,24 @@ from assistant.flows.node_logic.stage0_session_management import (
     initialize_conversation_state,
     prompt_for_role_selection,
 )
-from assistant.flows.node_logic.stage2_role_routing import classify_role_mode, detect_repeated_query
+from assistant.flows.node_logic.stage2_role_routing import classify_role_mode
 from assistant.flows.node_logic.stage2_query_classification import classify_intent, classify_query
 from assistant.flows.node_logic.stage2_entity_extraction import extract_entities
 from assistant.flows.node_logic.stage3_clarification import assess_clarification_need, ask_clarifying_question
 from assistant.flows.node_logic.stage3_query_composition import compose_query
-from assistant.flows.node_logic.stage3_presentation_control import (
-    presentation_controller,
-    depth_controller,  # Deprecated alias
-    display_controller,  # Deprecated no-op
-)
-from assistant.flows.node_logic.util_core_nodes import (
+from assistant.flows.node_logic.stage3_presentation_control import presentation_controller
+from assistant.flows.node_logic.stage4_retrieval_nodes import (
     retrieve_chunks,
-    re_rank_and_dedup,
     validate_grounding,
     handle_grounding_gap,
+)
+from assistant.flows.node_logic.stage5_generation_nodes import (
     generate_draft,
-    generate_answer,
     hallucination_check,
-    format_answer,
-    apply_role_context,
+)
+from assistant.flows.node_logic.stage6_formatting_nodes import format_answer
+from assistant.flows.node_logic.stage7_logging_nodes import (
     log_and_notify,
-    suggest_followups,
     update_memory,
 )
 from assistant.flows.node_logic.stage6_action_planning import plan_actions
@@ -52,16 +48,6 @@ from assistant.flows.node_logic.stage1_intent_router import (
     handle_non_knowledge_intent,
     handle_crush_confession,
     handle_crush_flow_continuation,
-)
-from assistant.flows.node_logic.util_resume_distribution import (
-    detect_hiring_signals,
-    handle_resume_request,
-    should_add_availability_mention,
-    extract_email_from_query,
-    extract_name_from_query,
-    should_gather_job_details,
-    get_job_details_prompt,
-    extract_job_details_from_query
 )
 
 
@@ -96,56 +82,38 @@ def handle_greeting(state, rag_engine):
     return state
 
 
-# Export all nodes for use in conversation_flow.py (22-node consolidated pipeline)
+# Export all nodes for use in conversation_flow.py
 __all__ = [
-    # Core pipeline nodes (22 active)
+    # Core pipeline nodes
     "initialize_conversation_state",
     "prompt_for_role_selection",
-    "classify_role_mode",  # Now includes HM technical routing
-    "detect_repeated_query",  # Detect user asking same question twice
+    "handle_greeting",
+    "classify_message_intent",
+    "handle_non_knowledge_intent",
+    "classify_role_mode",
     "classify_intent",
-    "presentation_controller",  # NEW: Merged depth + display
     "extract_entities",
     "assess_clarification_need",
     "ask_clarifying_question",
+    "presentation_controller",
     "compose_query",
-    "retrieve_chunks",  # Now includes MMR dedup
+    "retrieve_chunks",
     "validate_grounding",
     "handle_grounding_gap",
     "generate_draft",
     "hallucination_check",
-    "format_answer",  # Now includes followup generation
-    "plan_actions",  # Now includes hiring detection
+    "plan_actions",
+    "format_answer",
     "execute_actions",
-    "update_memory",  # Now includes affinity tracking
+    "update_memory",
     "log_and_notify",
 
-    # Backward-compatible aliases (deprecated but kept for imports)
-    "classify_query",  # alias for classify_intent
-    "depth_controller",  # alias for presentation_controller
-    "display_controller",  # no-op, logic merged
-    "re_rank_and_dedup",  # no-op, logic merged
-    "suggest_followups",  # no-op, logic merged
-    "generate_answer",  # alias for generate_draft
-    "apply_role_context",  # alias for format_answer
-
-    # Helper functions (still exported for utilities)
-    "handle_greeting",
+    # Aliases and helpers still in use
+    "classify_query",  # alias for classify_intent (used by tests)
+    "handle_crush_confession",
+    "handle_crush_flow_continuation",
     "is_first_turn",
     "should_show_greeting",
     "is_valid_code_snippet",
     "sanitize_generated_answer",
-    "should_add_availability_mention",
-    "extract_email_from_query",
-    "extract_name_from_query",
-    "should_gather_job_details",
-    "get_job_details_prompt",
-    "extract_job_details_from_query",
-
-    # Removed from pipeline (merged into other nodes)
-    # - route_hiring_manager_technical → classify_role_mode
-    # - update_enterprise_affinity → update_memory
-    # - update_technical_affinity → update_memory
-    # - detect_hiring_signals → plan_actions
-    # - handle_resume_request → plan_actions
 ]

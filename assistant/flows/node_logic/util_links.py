@@ -7,6 +7,8 @@ Pure string manipulation - no LLM calls.
 """
 
 import re
+
+from assistant.state.messages import assistant_messages
 import logging
 
 logger = logging.getLogger(__name__)
@@ -33,21 +35,8 @@ def _throttle_links(answer: str, chat_history: list) -> str:
     if not _LINK_PATTERN.search(answer):
         return answer  # no links to throttle
 
-    # Collect recent assistant messages (most recent first)
-    recent_assistant: list[str] = []
-    for msg in reversed(chat_history):
-        if isinstance(msg, dict):
-            role = msg.get("role", "") or msg.get("type", "")
-            content = msg.get("content", "")
-        elif hasattr(msg, "type"):
-            role = getattr(msg, "type", "") or getattr(msg, "role", "")
-            content = getattr(msg, "content", "")
-        else:
-            continue
-        if role in ("assistant", "ai") and content:
-            recent_assistant.append(content)
-        if len(recent_assistant) >= _LINK_COOLDOWN:
-            break
+    # The last _LINK_COOLDOWN assistant responses
+    recent_assistant = [c for c in assistant_messages(chat_history) if c][-_LINK_COOLDOWN:]
 
     # If any of the last _LINK_COOLDOWN responses had a link, suppress this one
     if any(_LINK_PATTERN.search(resp) for resp in recent_assistant):

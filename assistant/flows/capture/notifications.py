@@ -89,7 +89,7 @@ def _send_hm_lead_notifications(info: dict) -> bool:
         from assistant.services.resend_service import get_resend_service
         resend_svc = get_resend_service()
 
-        if resend_svc and resend_svc.enabled:
+        if resend_svc and resend_svc.enabled and resend_svc.admin_email:
             subject = f"Portfolia Lead: {name} at {company}"
             html = (
                 "<h2>New Recruiter/Hiring Manager Lead</h2>"
@@ -164,7 +164,7 @@ def _send_crush_notifications(
         from assistant.services.resend_service import get_resend_service
         resend_svc = get_resend_service()
 
-        if resend_svc and resend_svc.enabled:
+        if resend_svc and resend_svc.enabled and resend_svc.admin_email:
             if anonymous:
                 subject = "Portfolia: Secret admirer"
                 html = (

@@ -17,6 +17,23 @@ from assistant.flows.node_logic.util_code_snippet_extractor import (
 
 logger = logging.getLogger(__name__)
 
+# Edge case -> the name of the function that detects it. One map; there
+# were two identical copies, one per consumer.
+_DETECTOR_NAMES = {
+    "off_topic": "_is_off_topic",
+    "empty_query": "_is_empty_or_whitespace",
+    "reformulation_loop": "_detect_reformulation_loop",
+    "conversation_loop": "_detect_conversation_loop",
+    "ambiguous_pronouns": "_has_ambiguous_pronouns",
+    "intent_drift": "_detect_intent_drift",
+    "rapid_fire": "_detect_rapid_fire",
+    "negative_query": "_is_negative_query",
+    "meta_question": "_is_meta_question",
+    "emoji_only": "_is_emoji_only",
+    "very_long_query": "_is_very_long_query",
+    "nonsensical_query": "_is_nonsensical_query",
+}
+
 
 def generate_meta_teaching_explanation(state: ConversationState) -> str:
     """Generate meta-teaching explanation for edge case detection.
@@ -36,7 +53,8 @@ def generate_meta_teaching_explanation(state: ConversationState) -> str:
     last_edge_case_query = session_memory.get("last_edge_case_query", user_query)
     role_mode = state.get("role_mode", "explorer")
 
-    is_technical = role_mode in ["software_developer", "hiring_manager_technical"]
+    from assistant.flows.node_logic.stage2_role_routing import TECHNICAL_ROLE_MODES
+    is_technical = role_mode in TECHNICAL_ROLE_MODES
 
     # Get code snippet for this edge case (before try block so it's available in fallback)
     code_snippet = _get_code_snippet_for_edge_case(edge_case_type)
@@ -96,24 +114,10 @@ def _build_meta_teaching_prompt(
         Formatted prompt string
     """
 
+    from assistant.flows.node_logic.stage2_role_routing import TECHNICAL_ROLE_MODES
+    is_technical = role_mode in TECHNICAL_ROLE_MODES
+
     # Map edge case types to function names
-    function_map = {
-        "off_topic": "_is_off_topic",
-        "empty_query": "_is_empty_or_whitespace",
-        "reformulation_loop": "_detect_reformulation_loop",
-        "conversation_loop": "_detect_conversation_loop",
-        "ambiguous_pronouns": "_has_ambiguous_pronouns",
-        "intent_drift": "_detect_intent_drift",
-        "rapid_fire": "_detect_rapid_fire",
-        "negative_query": "_is_negative_query",
-        "meta_question": "_is_meta_question",
-        "emoji_only": "_is_emoji_only",
-        "very_long_query": "_is_very_long_query",
-        "nonsensical_query": "_is_nonsensical_query",
-        "hypothetical_query": "_is_hypothetical_query",
-        "temporal_confusion": "_has_temporal_confusion",
-        "contradictory_information": "_has_contradictory_information"
-    }
 
     # Build explanation descriptions
     explanations = {
@@ -203,27 +207,7 @@ I detect nonsensical queries by checking for:
 3. Suspiciously long "words" (random character strings)
 4. Keyboard mashing patterns (adjacent keys)
 
-This helps me identify when users are testing the system or accidentally sent gibberish. When I detect this, I ask for clarification.""",
-
-        "hypothetical_query": f"""You asked: "{user_query}"
-
-I detect hypothetical questions by checking for patterns like "what if", "imagine if", "suppose", "if [person] worked at [company]", etc.
-
-My knowledge base focuses on actual facts and experience, not hypothetical scenarios. When I detect this, I acknowledge the hypothetical nature and redirect to what I CAN share about real experience.""",
-
-        "temporal_confusion": f"""You asked: "{user_query}"
-
-I detect temporal confusion by checking for time-sensitive words like "now", "currently", "recently", "lately", "these days", "right now".
-
-When retrieval grounds an answer, I answer from the knowledge base. When it can't ground a time-sensitive question, I say plainly that my information is only as current as the last knowledge base update.""",
-
-        "contradictory_information": f"""You said: "{user_query}"
-
-I detect contradictions by comparing statements in your query with facts in my retrieved knowledge base chunks. This is a simplified implementation that checks for:
-- Company name mismatches (e.g., you say "Google" but KB says "Tesla")
-- Statement patterns (e.g., "works at", "was at") that make factual claims
-
-A full implementation would use Named Entity Recognition (NER) and semantic fact comparison. When I detect a potential contradiction, I acknowledge it and ask for clarification."""
+This helps me identify when users are testing the system or accidentally sent gibberish. When I detect this, I ask for clarification."""
     }
 
     explanation_text = explanations.get(edge_case_type, f"I detected a {edge_case_type} edge case in your query: '{user_query}'")
@@ -246,7 +230,7 @@ VOICE: Dry, direct, understated. You are explaining your own machinery to a peer
 - Educational and precise. Every claim about your own code must come from the explanation above — do not invent thresholds, file names, or mechanisms.
 
 User role: {role_mode}
-Is technical: {role_mode in ['software_developer', 'hiring_manager_technical']}
+Is technical: {is_technical}
 
 Write the explanation now. Output the explanation only, nothing else."""
 
@@ -262,35 +246,35 @@ def _get_code_snippet_for_edge_case(edge_case_type: str) -> str:
     Returns:
         Formatted code snippet string, or empty string if not found
     """
-    function_map = {
-        "off_topic": "_is_off_topic",
-        "empty_query": "_is_empty_or_whitespace",
-        "reformulation_loop": "_detect_reformulation_loop",
-        "conversation_loop": "_detect_conversation_loop",
-        "ambiguous_pronouns": "_has_ambiguous_pronouns",
-        "intent_drift": "_detect_intent_drift",
-        "rapid_fire": "_detect_rapid_fire",
-        "negative_query": "_is_negative_query",
-        "meta_question": "_is_meta_question",
-        "emoji_only": "_is_emoji_only",
-        "very_long_query": "_is_very_long_query",
-        "nonsensical_query": "_is_nonsensical_query",
-        "hypothetical_query": "_is_hypothetical_query",
-        "temporal_confusion": "_has_temporal_confusion",
-        "contradictory_information": "_has_contradictory_information"
-    }
 
-    function_name = function_map.get(edge_case_type)
-    if not function_name:
+    detector = _detector_for(edge_case_type)
+    if detector is None:
         return ""
 
-    file_path = "assistant/flows/node_logic/util_edge_case_detection.py"
-    code = extract_function_code(file_path, function_name)
+    try:
+        import inspect
+        code = inspect.getsource(detector)
+    except (OSError, TypeError):
+        logger.debug("Could not read source for %s", edge_case_type)
+        return ""
 
-    if code:
-        return format_code_for_display(code, "python")
+    return format_code_for_display(code, "python")
 
-    return ""
+
+def _detector_for(edge_case_type: str):
+    """Resolve an edge-case type to the function that detects it.
+
+    Resolved through the function object rather than a (file path, name)
+    pair: the old lookup hardcoded util_edge_case_detection.py, so moving a
+    detector to another module made the explanation silently render empty.
+    """
+    from assistant.flows.node_logic import util_edge_case_detection, util_reformulation
+
+    for module in (util_edge_case_detection, util_reformulation):
+        detector = getattr(module, _DETECTOR_NAMES.get(edge_case_type, ""), None)
+        if detector is not None:
+            return detector
+    return None
 
 
 def _get_fallback_explanation(

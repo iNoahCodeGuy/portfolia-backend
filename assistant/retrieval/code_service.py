@@ -69,7 +69,10 @@ class CodeIndexService:
 
     # --- Snippet Retrieval ------------------------------------------------------
     def retrieve_snippets(self, query: str, role: Optional[str], max_results: int = 3) -> List[Dict[str, Any]]:
-        if role not in ["Hiring Manager (technical)", "Software Developer"]:
+        # Same capability question as rag_engine's code path; ask the one
+        # helper that understands the live role vocabulary.
+        from assistant.agents.roles import role_include_code
+        if not role_include_code(role):
             return []
         if not self.code_index:
             return []

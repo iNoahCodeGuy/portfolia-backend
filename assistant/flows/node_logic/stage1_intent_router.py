@@ -13,7 +13,7 @@ Design Principles:
 - Clear categories: Explicit intent types make routing decisions transparent
 
 The capture state machines (crush confession, contact/lead capture) live in
-assistant/flows/capture/ and are re-exported here for compatibility.
+assistant/flows/capture/ — import them from there, not through this module.
 classify_message_intent() itself is a short dispatcher over ordered _check_* helpers;
 each helper returns the handled state (early exit) or None (fall through).
 """
@@ -25,42 +25,25 @@ from anthropic import Anthropic
 import os
 
 from assistant.state.conversation_state import ConversationState
+from assistant.state.messages import last_assistant_message, user_messages
+from assistant.flows.node_logic.util_self_knowledge import is_self_referential
 
-# ── Capture-flow API (moved to assistant/flows/capture in the stage1 split) ──
-# Re-exported from this module for compatibility: conversation_nodes.py,
-# stage2_role_routing.py, and the tests all import these names from here.
-from assistant.flows.capture.constants import (  # noqa: F401
-    _BUYING_SIGNAL_PATTERNS,
-    _CAPTURE_QUESTION_FRAGMENTS,
-    _CAPTURE_TRIGGER_FORM_PROMPT,
-    _CONTACT_FORM_DETAILS_MARKER,
-    _CONTACT_FORM_MARKER,
+# ── Capture-flow API (assistant/flows/capture) ───────────────────────────
+# Only what this module's own routing logic calls. Other modules import the
+# capture package directly rather than forwarding through here.
+from assistant.flows.capture.constants import (
     _CONTACT_FORM_PROMPT,
     _CONTACT_FORM_RE,
-    _CRUSH_COMPLETE_MARKERS,
-    _CRUSH_FORM_MARKER,
-    _CRUSH_FORM_PROMPT,
-    _HM_CAPTURE_COMPLETE_MARKERS,
-    _HM_CAPTURE_DETAILS_MARKER,
-    _HM_CAPTURE_MARKER,
-    _HM_SOFT_OFFER_MARKER,
-    _VISITOR_QUESTION_PATTERNS,
     _compute_buying_signals,
     _compute_message_count,
     _compute_questions_asked_about_visitor,
 )
-from assistant.flows.capture.crush_flow import (  # noqa: F401
+from assistant.flows.capture.crush_flow import (
     _detect_crush_flow_from_history,
-    _is_anonymous_choice,
-    _is_cancel_choice,
-    _is_reveal_choice,
-    _looks_like_contact_info,
-    _parse_crush_form,
-    _parse_name_and_message,
     handle_crush_confession,
     handle_crush_flow_continuation,
 )
-from assistant.flows.capture.lead_capture import (  # noqa: F401
+from assistant.flows.capture.lead_capture import (
     _detect_hm_capture_flow_from_history,
     _is_capture_question_response,
     _is_connect_intent,
@@ -68,10 +51,8 @@ from assistant.flows.capture.lead_capture import (  # noqa: F401
     _save_recruiter_lead,
     handle_hm_capture_continuation,
 )
-from assistant.flows.capture.notifications import (  # noqa: F401
-    _send_crush_notifications,
-    _send_hm_lead_notifications,
-)
+from assistant.flows.capture.notifications import _send_hm_lead_notifications
+from assistant.flows.node_logic.stage1_responders import handle_non_knowledge_intent  # noqa: F401
 
 logger = logging.getLogger(__name__)
 
@@ -254,19 +235,9 @@ def _update_engagement_counters(state: ConversationState) -> None:
     state["questions_asked_about_visitor"] = _compute_questions_asked_about_visitor(chat_history)
     state["buying_signals_count"] = _compute_buying_signals(chat_with_current)
 
-    # Detect soft offer from history (for reach-out offer dedup)
-    if not state.get("hm_soft_offer_made"):
-        for msg in chat_history:
-            content = ""
-            if isinstance(msg, dict):
-                role = msg.get("role") or msg.get("type", "")
-                content = msg.get("content", "")
-            elif hasattr(msg, "content"):
-                role = getattr(msg, "type", "") or getattr(msg, "role", "")
-                content = getattr(msg, "content", "")
-            if role in ("assistant", "ai") and _HM_SOFT_OFFER_MARKER in content:
-                state["hm_soft_offer_made"] = True
-                break
+    # Reach-out offer dedup and decline counting live in
+    # util_discovery_hooks._should_include_reach_out, which owns the offer
+    # text and therefore the only strings that can be matched reliably.
 
 
 def _check_traffic_source(state: ConversationState, query: str) -> ConversationState | None:
@@ -459,17 +430,8 @@ def _check_continuation(state: ConversationState, query: str) -> ConversationSta
         if chat_history:
             # Find the last real user question (not another continuation)
             # to use as topic context for the expanded query
-            for msg in reversed(chat_history):
-                content = ""
-                role = ""
-                if isinstance(msg, dict):
-                    role = msg.get("role") or msg.get("type", "")
-                    content = msg.get("content", "")
-                elif hasattr(msg, "content"):
-                    role = getattr(msg, "type", None) or getattr(msg, "role", "")
-                    content = getattr(msg, "content", "")
-
-                if role in ("user", "human") and content:
+            for content in reversed(user_messages(chat_history)):
+                if content:
                     # Skip if this user message is also a continuation
                     if content.lower().strip() in continuation_phrases:
                         continue
@@ -491,28 +453,17 @@ def _check_continuation(state: ConversationState, query: str) -> ConversationSta
             # Fallback: no previous non-continuation user message found.
             # Check if the last assistant message ended with a follow-up
             # question — if so, the user is responding to it.
-            for msg in reversed(chat_history):
-                content = ""
-                role = ""
-                if isinstance(msg, dict):
-                    role = msg.get("role") or msg.get("type", "")
-                    content = msg.get("content", "")
-                elif hasattr(msg, "content"):
-                    role = getattr(msg, "type", None) or getattr(msg, "role", "")
-                    content = getattr(msg, "content", "")
-
-                if role in ("assistant", "ai") and content:
-                    if "?" in content:
-                        logger.info(
-                            f"Short continuation '{query}' after assistant follow-up, classified as knowledge_query"
-                        )
-                        state["message_intent"] = "knowledge_query"
-                        state["skip_rag"] = False
-                        state["is_continuation"] = True
-                        if _continuation_is_self_ref:
-                            state["is_self_referential"] = True
-                        return state
-                    break
+            if "?" in last_assistant_message(chat_history):
+                logger.info(
+                    f"Short continuation '{query}' after assistant follow-up, "
+                    "classified as knowledge_query"
+                )
+                state["message_intent"] = "knowledge_query"
+                state["skip_rag"] = False
+                state["is_continuation"] = True
+                if _continuation_is_self_ref:
+                    state["is_self_referential"] = True
+                return state
 
         # Fallback: self-referential continuation without expandable history.
         # "go deeper into you" is a continuation about Portfolia itself —
@@ -663,39 +614,9 @@ def _check_self_referential(state: ConversationState, query: str) -> Conversatio
     query_lower = query.lower().strip()
     # ── Self-referential query detection ────────────────────────────────
     # Queries about Portfolia itself ("tell me about you", "your architecture")
-    # should route to knowledge_query with skip_rag=False so the self-knowledge
-    # injection in stage4's handle_grounding_gap() can provide the answer.
-    _self_referential_markers = [
-        "about you", "about yourself", "tell me about you", "explain yourself",
-        "your architecture", "your pipeline", "your design", "your system",
-        "your tech stack", "your retrieval", "your generation", "your nodes",
-        "how were you", "how are you built", "how do you work", "how do you",
-        "how you work", "how you were built", "how this works", "how does this work",
-        "what are you", "who are you", "who built you", "what powers you",
-        "describe yourself", "introduce yourself",
-        # Personality / behavior / decision-making questions
-        "your personality", "your voice", "your tone", "designed after",
-        "who designed", "your behavior", "why don't you", "why aren't you",
-        "your style", "how do you decide", "your purpose", "what are you for",
-        # Meta questions about Portfolia's conversational behavior
-        "shouldn't you", "shouldnt you", "why don't you ask",
-        "why aren't you asking", "ask me", "ask about me",
-        "do you care", "do you even care", "you should ask",
-        "aren't you going to ask", "aren't you curious",
-        "why haven't you", "why havent you",
-        # Data handling / privacy questions
-        "collect my data", "collect my information", "collect data",
-        "what data", "my data", "my information",
-        "do you collect", "do you track", "do you store",
-        "privacy", "cookies", "tracking",
-        "what do you store", "what do you collect",
-        "are you going to collect", "store my data",
-    ]
-    _self_referential_exact = {"you", "yourself", "portfolia"}
-    query_stripped = query_lower.rstrip("?!., ")
-    if query_stripped in _self_referential_exact or any(
-        marker in query_lower for marker in _self_referential_markers
-    ):
+    # route to knowledge_query with skip_rag=False so stage 4's self-knowledge
+    # injection can supply the context.
+    if is_self_referential(query_lower):
         logger.info(f"Self-referential query detected — routing to knowledge_query: {query}")
         state["message_intent"] = "knowledge_query"
         state["skip_rag"] = False
@@ -802,22 +723,10 @@ def _check_form_submission(state: ConversationState, query: str) -> Conversation
             f"He'll follow up directly. Thanks for reaching out."
         )
 
-        # Resume conversation naturally
-        chat_history = state.get("chat_history", [])
-        if chat_history:
-            # Find last assistant message topic to bridge back
-            for msg in reversed(chat_history):
-                content = ""
-                role = ""
-                if isinstance(msg, dict):
-                    role = msg.get("role") or msg.get("type", "")
-                    content = msg.get("content", "")
-                elif hasattr(msg, "content"):
-                    role = getattr(msg, "type", "") or getattr(msg, "role", "")
-                    content = getattr(msg, "content", "")
-                if role in ("assistant", "ai") and content and "?" in content:
-                    state["answer"] += " Anything else you want to know about Noah's work?"
-                    break
+        # Resume conversation naturally: if the last thing said was a
+        # question, invite the visitor back into it.
+        if "?" in last_assistant_message(state.get("chat_history")):
+            state["answer"] += " Anything else you want to know about Noah's work?"
 
         state["message_intent"] = "contact_info_submission"
         state["skip_rag"] = True
@@ -834,28 +743,18 @@ def _classify_with_llm(state: ConversationState, query: str) -> None:
     try:
         client = Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
 
-        # Include last 3 user messages for visitor signal accumulation
+        # Include last 3 user messages for visitor signal accumulation.
+        # Contact form submissions are skipped: they contain phrases like
+        # "I love Noah" that make Haiku false-positive on crush.
         classification_messages = []
-        recent_user_msgs = []
-        for msg in reversed(chat_history):
-            if isinstance(msg, dict):
-                role = msg.get("role") or msg.get("type", "")
-                content = msg.get("content", "")
-            elif hasattr(msg, "content"):
-                role = getattr(msg, "type", "") or getattr(msg, "role", "")
-                content = getattr(msg, "content", "")
-            else:
-                continue
-            if role in ("user", "human") and content:
-                # Skip contact form submissions — they contain phrases like
-                # "I love Noah" that cause Haiku to false-positive on crush.
-                if not _CONTACT_FORM_RE.search(content):
-                    recent_user_msgs.append(content[:200])
-            if len(recent_user_msgs) >= 3:
-                break
+        recent_user_msgs = [
+            content[:200]
+            for content in user_messages(chat_history)
+            if content and not _CONTACT_FORM_RE.search(content)
+        ][-3:]
         # Build context: previous messages then current query
         if recent_user_msgs:
-            context = "Previous messages: " + " | ".join(reversed(recent_user_msgs))
+            context = "Previous messages: " + " | ".join(recent_user_msgs)
             classification_messages.append({"role": "user", "content": context})
             classification_messages.append({"role": "assistant", "content": "Noted. Send me the current message to classify."})
         classification_messages.append({"role": "user", "content": query})
@@ -910,7 +809,7 @@ def _maybe_trigger_capture_offer(state: ConversationState, query: str) -> Conver
     if (_is_connect_intent(query)
             and not state.get("hm_capture_step")
             and msg_count >= 2):
-        state["answer"] = _CAPTURE_TRIGGER_FORM_PROMPT
+        state["answer"] = _CONTACT_FORM_PROMPT
         state["hm_capture_step"] = "awaiting_hm_details"
         state["pipeline_halt"] = True
         state["skip_rag"] = True
@@ -931,210 +830,4 @@ def _maybe_trigger_capture_offer(state: ConversationState, query: str) -> Conver
         logger.info("Contact form presented: user responded to capture question with intent")
         return state
 
-    # Soft offer at message 5+ for any visitor with no buying signal
-    if (msg_count >= 5
-            and buying == 0
-            and not state.get("hm_soft_offer_made")
-            and not state.get("hm_capture_step")):
-        state["hm_soft_offer_made"] = True
-        logger.info("Soft offer flagged for injection at message %d", msg_count)
-
     return None
-
-
-def handle_non_knowledge_intent(state: ConversationState, rag_engine: Any) -> ConversationState:
-    """Handle messages that don't require RAG retrieval.
-
-    Routes to appropriate handlers based on message_intent:
-    - crush_confession → dedicated crush flow
-    - small_talk → personality response with redirect
-    - off_topic → graceful redirect to portfolio topics
-
-    Args:
-        state: ConversationState with message_intent field
-        rag_engine: RAG engine (for potential future use)
-
-    Returns:
-        Updated state with answer and pipeline_halt=True
-    """
-    intent = state.get("message_intent", "knowledge_query")
-
-    if intent == "knowledge_query":
-        # Should not reach here, but pass through if it does
-        return state
-
-    if intent == "greeting":
-        # Warm greeting with personality — works for first turn and mid-conversation
-        if not state.get("answer"):
-            state["answer"] = (
-                "Hey! I'm Portfolia — Noah built me to show what he can do. "
-                "Ask me about his projects, his background, or how I work under the hood. "
-                "What are you curious about?"
-            )
-        state["pipeline_halt"] = True
-        return state
-
-    if intent == "github_link":
-        # Already handled in classify_intent with answer set
-        if state.get("answer"):
-            return state
-        state["answer"] = (
-            "Here's Noah's GitHub: https://github.com/iNoahCodeGuy — "
-            "want me to walk through any specific project?"
-        )
-        state["pipeline_halt"] = True
-        return state
-
-    if intent == "self_knowledge":
-        # Already handled in classify_intent with answer set
-        if state.get("answer"):
-            return state
-        return state
-
-    if intent == "contact_info_submission":
-        # Already handled in classify_intent with answer set
-        if state.get("answer"):
-            return state
-        return state
-
-    if intent == "crush_confession":
-        # If crush flow continuation already handled this (answer set by
-        # handle_crush_flow_continuation inside classify_intent), don't overwrite
-        if state.get("pipeline_halt") and state.get("answer"):
-            return state
-        # New crush confession — show initial options
-        return handle_crush_confession(state)
-
-    if intent == "small_talk":
-        # Context-aware small talk handling
-        query_lower = (state.get("original_query", "") or state.get("query", "") or "").lower()
-        chat_history = state.get("chat_history", [])
-        msg_count = state.get("message_count", 0)
-
-        # Check if user is answering a question Portfolia asked
-        # BUT: skip greeting/menu messages — their "?" is a menu prompt,
-        # not a genuine follow-up question. Without this exclusion,
-        # every small_talk query on turn 2+ gets rerouted to knowledge_query
-        # because the greeting ("What brings you here?") always contains "?".
-        _GREETING_MENU_INDICATORS = ("1️⃣", "2️⃣", "3️⃣", "4️⃣", "what brings you here")
-        _last_assistant_had_question = False
-        for _m in reversed(chat_history[-4:] if chat_history else []):
-            _r = ""
-            _c = ""
-            if isinstance(_m, dict):
-                _r = _m.get("role") or _m.get("type", "")
-                _c = _m.get("content", "")
-            elif hasattr(_m, "content"):
-                _r = getattr(_m, "type", "") or getattr(_m, "role", "")
-                _c = getattr(_m, "content", "")
-            if _r in ("assistant", "ai") and _c and "?" in _c:
-                # Skip greeting/menu messages — they always have "?" but
-                # the user's reply is not a knowledge answer
-                if any(ind in _c.lower() for ind in _GREETING_MENU_INDICATORS):
-                    break
-                _last_assistant_had_question = True
-                break
-
-        if _last_assistant_had_question and "?" not in query_lower:
-            # User is answering a question — reroute to generation
-            state["message_intent"] = "knowledge_query"
-            state["skip_rag"] = False
-            return state
-
-        # Traffic source detection — welcome visitors who mention where they came from
-        _traffic_sources = [
-            "linkedin", " ig", "instagram", "hinge", "tinder", "bumble",
-            "upwork", "twitter", "referral", "reddit", "github", "youtube",
-            "friend told", "someone told", "sent me", "showed me",
-            "saw your", "saw his", "saw it on", "came from",
-            "found on", "found this on", "came here from",
-        ]
-        if any(s in query_lower for s in _traffic_sources):
-            state["answer"] = (
-                "What caught your eye? I can go deep on Noah's projects, "
-                "his background, or how I work under the hood."
-            )
-            state["pipeline_halt"] = True
-            return state
-
-        # Buying signal reroute — "I work for X" should not be small talk
-        _buying_reroute = [
-            "work for", "work at", "our company", "my company",
-            "we're looking", "we are looking", "i'm with",
-        ]
-        if any(w in query_lower for w in _buying_reroute):
-            state["message_intent"] = "knowledge_query"
-            state["skip_rag"] = False
-            return state
-
-        # Compliment patterns — acknowledge briefly, bridge to uncovered content
-        _compliment_words = ["cool", "impressive", "amazing", "awesome", "love this",
-                             "great", "nice", "wow", "incredible", "sick", "dope",
-                             "impressed", "really good", "this is cool", "i'm impressed"]
-        if any(w in query_lower for w in _compliment_words):
-            state["answer"] = (
-                "Noted. There's more under the hood than what you've seen so far. "
-                "the retrieval system and grounding validation are worth a look "
-                "if you want to see how the engineering holds up."
-            )
-            state["pipeline_halt"] = True
-            return state
-
-        # Confusion detection — user doesn't know what this is
-        _q_stripped = query_lower.strip().rstrip("?!. ")
-        _confusion = {"what is this", "what is this thing", "huh",
-                      "what am i looking at", "what does this do", "who is this"}
-        if _q_stripped in _confusion or _q_stripped == "what":
-            state["answer"] = (
-                "I'm Portfolia, an AI assistant Noah built from scratch "
-                "to demo his engineering. Ask me about his projects, "
-                "his background, or how I work."
-            )
-            state["pipeline_halt"] = True
-            return state
-
-        # Early conversation — clean intro
-        if msg_count <= 2:
-            state["answer"] = (
-                "I'm Noah's portfolio assistant. I know his projects, his background, "
-                "and how I work under the hood. What are you curious about?"
-            )
-        else:
-            # Mid-conversation — short redirect
-            state["answer"] = (
-                "My range is Noah's work and my own architecture. "
-                "Pick a thread and I'll go as deep as you want."
-            )
-        state["pipeline_halt"] = True
-        return state
-
-    if intent == "off_topic":
-        # Check if off_topic message actually contains buying signals — reroute
-        query_lower_ot = (state.get("original_query", "") or state.get("query", "") or "").lower()
-        _ot_buying = [
-            "work for", "work at", "our company", "my company", "i'm with",
-            "we're looking", "we are looking", "impressed", "really good",
-            "this is cool", "i'm impressed",
-        ]
-        if any(w in query_lower_ot for w in _ot_buying):
-            state["message_intent"] = "knowledge_query"
-            state["skip_rag"] = False
-            return state
-
-        # Single specific suggestion, no menu
-        state["answer"] = (
-            "That's outside what I cover, but the retrieval architecture behind this "
-            "conversation is worth a look if you're curious about how I work."
-        )
-        state["pipeline_halt"] = True
-        return state
-
-    # Fallback
-    return state
-
-
-# Back-compat alias: this node was historically exported as classify_intent,
-# colliding with stage2's classify_intent and making the pipeline's node
-# names ambiguous. The function now carries its true name; existing imports
-# of the old name keep working via this alias.
-classify_intent = classify_message_intent

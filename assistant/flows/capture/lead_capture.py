@@ -18,61 +18,35 @@ from assistant.flows.capture.constants import (
     _CAPTURE_QUESTION_FRAGMENTS,
     _CONTACT_FORM_MARKER,
     _CONTACT_FORM_PROMPT,
-    _HM_CAPTURE_COMPLETE_MARKERS,
-    _HM_CAPTURE_DETAILS_MARKER,
-    _HM_CAPTURE_MARKER,
+    _CONTACT_FORM_COMPLETE_MARKERS,
 )
 from assistant.flows.capture.notifications import _send_hm_lead_notifications
 from assistant.state.conversation_state import ConversationState
+from assistant.state.messages import last_assistant_message
 
 logger = logging.getLogger(__name__)
 
 
 def _detect_hm_capture_flow_from_history(state: ConversationState) -> str | None:
-    """Detect HM data capture step from chat_history markers.
+    """Detect the contact-capture step from chat_history markers.
 
     Returns:
-        'awaiting_hm_response' | 'awaiting_hm_details' | None
+        'awaiting_hm_details' | None
     """
-    chat_history = state.get("chat_history", [])
-    if not chat_history:
-        return None
-
-    last_assistant_content = None
-    for msg in reversed(chat_history):
-        if isinstance(msg, dict):
-            role = msg.get("role") or msg.get("type")
-            content = msg.get("content", "")
-        elif hasattr(msg, "content"):
-            role = getattr(msg, "type", None) or getattr(msg, "role", None)
-            content = getattr(msg, "content", "")
-        else:
-            continue
-        if role in ("assistant", "ai"):
-            last_assistant_content = content
-            break
-
+    last_assistant_content = last_assistant_message(state.get("chat_history"))
     if not last_assistant_content:
         return None
 
     # Check completion first
-    for marker in _HM_CAPTURE_COMPLETE_MARKERS:
+    for marker in _CONTACT_FORM_COMPLETE_MARKERS:
         if marker in last_assistant_content:
             return None
 
     # Case-insensitive: one producer emits "…reach out. Fill this out…"
-    # (capital F after the period) while the markers are lowercase — an
+    # (capital F after the period) while the marker is lowercase — an
     # exact-case check made that form's step unrecoverable from history.
-    content_lower = last_assistant_content.lower()
-    if _HM_CAPTURE_DETAILS_MARKER in content_lower:
+    if _CONTACT_FORM_MARKER in last_assistant_content.lower():
         return "awaiting_hm_details"
-
-    # Contact form marker (from new capture question flow)
-    if _CONTACT_FORM_MARKER in content_lower:
-        return "awaiting_hm_details"
-
-    if _HM_CAPTURE_MARKER in last_assistant_content:
-        return "awaiting_hm_response"
 
     return None
 
@@ -229,20 +203,7 @@ def _is_capture_question_response(query: str, state: ConversationState) -> bool:
        explicit interest in connecting.
     """
     # First, check if last assistant message had a capture question
-    chat_history = state.get("chat_history", [])
-    last_assistant = ""
-    for msg in reversed(chat_history):
-        if isinstance(msg, dict):
-            role = msg.get("role") or msg.get("type", "")
-            content = msg.get("content", "")
-        elif hasattr(msg, "content"):
-            role = getattr(msg, "type", "") or getattr(msg, "role", "")
-            content = getattr(msg, "content", "")
-        else:
-            continue
-        if role in ("assistant", "ai") and content:
-            last_assistant = content.lower()
-            break
+    last_assistant = last_assistant_message(state.get("chat_history")).lower()
 
     if not last_assistant:
         return False
@@ -308,21 +269,6 @@ def handle_hm_capture_continuation(state: ConversationState) -> ConversationStat
         state["pipeline_halt"] = True
         logger.info("HM capture flow declined by visitor")
         return state
-
-    # ── Step: awaiting_hm_response (user deciding yes/no) ────────────────
-    if step == "awaiting_hm_response":
-        if _is_connect_intent(query):
-            # User said yes — always present the contact form, never parse info here
-            state["answer"] = _CONTACT_FORM_PROMPT
-            state["hm_capture_step"] = "awaiting_hm_details"
-            state["pipeline_halt"] = True
-            return state
-        else:
-            # Not a clear yes or no — treat as normal conversation, exit capture flow
-            state["hm_capture_step"] = None
-            state["skip_rag"] = False
-            state["message_intent"] = None  # Let classify_intent re-classify
-            return state
 
     # ── Step: awaiting_hm_details (collecting name/email/company) ────────
     if step == "awaiting_hm_details":

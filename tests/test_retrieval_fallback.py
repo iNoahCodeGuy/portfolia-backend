@@ -2,8 +2,9 @@
 
 Hermetic: the OpenAI embed step and the Supabase RPC are both faked, so
 these verify what the retriever sends to `match_kb_chunks` and how it maps
-results — the exact behavior the README documents (0.50 strict default,
-overridable threshold, empty-result handling).
+results: the default comes from retrieval_constants (one permissive recall
+pass; the strict check is validate_grounding's gate), the threshold is
+overridable per call, and an empty RPC result maps to an empty list.
 """
 
 from typing import Any, Dict, List
@@ -11,6 +12,7 @@ from typing import Any, Dict, List
 import pytest
 
 from assistant.retrieval.pgvector_retriever import PgVectorRetriever
+from assistant.retrieval.retrieval_constants import RETRIEVAL_SIMILARITY_THRESHOLD
 
 
 class FakeRpcResult:
@@ -44,21 +46,26 @@ def _wire(retriever: PgVectorRetriever, data: List[Dict[str, Any]]) -> FakeSupab
     return fake
 
 
-def test_default_threshold_is_strict_050(retriever):
+def test_default_threshold_comes_from_the_constants_module(retriever):
+    """No second number: the RPC gets exactly RETRIEVAL_SIMILARITY_THRESHOLD.
+
+    A literal default in the retriever is what let 0.50 and 0.7 drift away
+    from the canonical constant and contradict it in the same file.
+    """
     fake = _wire(retriever, [{"content": "x", "similarity": 0.9}])
     retriever.retrieve("what did noah build?")
 
     call = fake.calls[0]
     assert call["fn"] == "match_kb_chunks"
-    assert call["params"]["match_threshold"] == pytest.approx(0.50)
+    assert call["params"]["match_threshold"] == pytest.approx(RETRIEVAL_SIMILARITY_THRESHOLD)
 
 
 def test_threshold_override_reaches_the_rpc(retriever):
-    """The 0.30 fallback works by passing a lower threshold through."""
+    """A per-call threshold overrides the default all the way to the RPC."""
     fake = _wire(retriever, [{"content": "x", "similarity": 0.35}])
-    retriever.retrieve("broad query", threshold=0.30)
+    retriever.retrieve("broad query", threshold=0.45)
 
-    assert fake.calls[0]["params"]["match_threshold"] == pytest.approx(0.30)
+    assert fake.calls[0]["params"]["match_threshold"] == pytest.approx(0.45)
 
 
 def test_empty_rpc_result_returns_empty_list(retriever):

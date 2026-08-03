@@ -290,12 +290,30 @@ class ConversationState(TypedDict, total=False):
     buying_signals_count: int
     """Number of distinct buying signals detected across all user messages."""
 
-    # --- Hiring Manager Data Capture ---
+    # --- Contact / Lead Capture ---
     hm_capture_step: str
-    """Current step in HM data capture: 'awaiting_hm_response', 'awaiting_hm_details', or None."""
+    """Current step in contact capture: 'awaiting_hm_details', or None."""
 
-    hm_soft_offer_made: bool
-    """True if the soft data capture offer has been made around message 10."""
+    # --- Pipeline Control ---
+    pipeline_halt: bool
+    """True when a node has produced the final answer and the run loop should
+    stop (crush form, contact form, clarification, greeting)."""
+
+    is_continuation: bool
+    """True when the query is a short continuation ('yes', 'go deeper') that
+    was expanded from the previous user question."""
+
+    is_self_referential: bool
+    """True when the query is about Portfolia's own architecture."""
+
+    expanded_query: str
+    """Continuation queries expanded with their antecedent, pre-composition."""
+
+    edge_case_detected: bool
+    """True when detect_edge_cases matched something."""
+
+    edge_case_type: str | None
+    """Which edge case matched (off_topic, nonsensical_query, …), or None."""
 
     # --- Error Tracking (Graceful Degradation) ---
     error: str | None
@@ -310,56 +328,36 @@ NodeUpdate = Dict[str, Any]
 """Type alias for node return values (partial state updates)."""
 
 
-def validate_required_fields(state: ConversationState) -> None:
-    """Validate that required state fields are present (fail-fast pattern).
-
-    This function enforces the Defensibility principle by validating inputs
-    early before expensive operations (LLM calls, DB queries).
-
-    Args:
-        state: ConversationState to validate
-
-    Raises:
-        ValueError: If any required field is missing, with details about
-            which fields are absent and what fields are present.
-
-    Example:
-        ```python
-        def my_node(state: ConversationState) -> Dict[str, Any]:
-            validate_required_fields(state)  # Fail-fast if incomplete
-            # ... proceed with node logic
-        ```
-    """
-    required = ["query", "role", "session_id"]
-    missing = [field for field in required if field not in state]
-
-    if missing:
-        raise ValueError(
-            f"Missing required state fields: {missing}. "
-            f"Required: {required}. "
-            f"Present: {list(state.keys())}"
-        )
-
-
-def get_safe(state: ConversationState, key: str, default: Any = None) -> Any:
-    """Safely get value from state with default (convenience wrapper).
-
-    This is a thin wrapper around dict.get() provided for consistency with
-    the codebase's state access patterns. Follows the KISS principle - if
-    Python's built-in works, use it.
-
-    Args:
-        state: ConversationState to read from
-        key: Field name to retrieve
-        default: Value to return if key is missing
-
-    Returns:
-        State value or default
-
-    Example:
-        ```python
-        answer = get_safe(state, "answer", "No response yet")
-        chunks = get_safe(state, "retrieved_chunks", [])
-        ```
-    """
-    return state.get(key, default)
+# Fields that MUST be recomputed every turn, with the value they reset to.
+#
+# The pipeline is stateless: a caller may hand the same dict back for turn N+1.
+# Anything left over short-circuits the next turn with stale data — a
+# pipeline_halt from a completed contact form ends turn N+1 before it starts,
+# and stale retrieved_chunks make turn N+1's grounding checks compare against
+# turn N's evidence.
+#
+# initialize_conversation_state derives its reset loop from this mapping, so a
+# new per-turn field cannot be added to the pipeline and forgotten here.
+PER_TURN_FIELDS: Dict[str, Any] = {
+    "query_type": None,
+    "menu_choice": None,
+    "is_repeated_menu_selection": False,
+    "edge_case_type": None,
+    "edge_case_detected": False,
+    "pipeline_halt": False,
+    "skip_rag": False,
+    "message_intent": None,
+    "is_greeting": False,
+    "is_continuation": False,
+    "is_self_referential": False,
+    "clarification_needed": False,
+    "clarifying_question": "",
+    "answer": "",
+    "draft_answer": "",
+    "expanded_query": "",
+    "composed_query": "",
+    "retrieved_chunks": [],
+    "retrieval_scores": [],
+    "grounding_status": "unknown",
+    "pending_actions": [],
+}

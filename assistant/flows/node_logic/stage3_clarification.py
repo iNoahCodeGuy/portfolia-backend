@@ -41,10 +41,12 @@ def ask_clarifying_question(state: ConversationState) -> ConversationState:
         else:
             options_text = options[0]
 
+    # No performed enthusiasm: the persona spec bans "I am excited"-style
+    # openers, and this string reaches the visitor verbatim.
     clarifier = (
-        f"I am excited to go deeper on \"{query}\". I can focus on {options_text} "
-        f"using my own system as the walkthrough so you get a real example. "
-        f"Which part of {context} would you like first?"
+        f"\"{query}\" covers a lot of ground. I can go into {options_text}, "
+        f"using my own system as the worked example. "
+        f"Which part of {context} first?"
     )
 
     with create_custom_span(

@@ -108,7 +108,7 @@ class DataMigration:
 
     def __init__(self):
         """Initialize migration with OpenAI and Supabase clients."""
-        self.openai_client = OpenAI(api_key=supabase_settings.api_key)
+        self.openai_client = OpenAI(api_key=supabase_settings.openai_api_key)
         self.supabase_client = get_supabase_client()
 
         # Track migration stats
@@ -457,7 +457,7 @@ def main():
     args = parser.parse_args()
 
     # Validate environment
-    if not supabase_settings.api_key:
+    if not supabase_settings.openai_api_key:
         logger.error("❌ OPENAI_API_KEY not found in environment")
         sys.exit(1)
 

@@ -10,6 +10,7 @@ from typing import Dict, Any
 
 from assistant.core.langchain_compat import message_text
 from assistant.state.conversation_state import ConversationState
+from assistant.state.messages import assistant_messages
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,8 @@ def generate_edge_case_response(state: ConversationState) -> str:
     role_mode = state.get("role_mode", "explorer")
     chat_history = state.get("chat_history", [])
 
-    is_technical = role_mode in ["software_developer", "hiring_manager_technical"]
+    from assistant.flows.node_logic.stage2_role_routing import TECHNICAL_ROLE_MODES
+    is_technical = role_mode in TECHNICAL_ROLE_MODES
 
     # Build context-aware prompt
     prompt = _build_edge_case_prompt(edge_case_type, query, role_mode, chat_history, is_technical, state)
@@ -170,12 +172,6 @@ Redirect the user naturally. Do NOT use bold text, bullet points, or numbered li
         "very_long_query": f"""User sent a very long query ({state.get('query_length', 0)} characters). This might be multiple questions combined, or they might need help breaking it down.""",
 
         "nonsensical_query": """User sent a query that appears to be gibberish, random characters, or obvious testing (like "asdf", "test", etc.). They might be testing the system or accidentally sent something.""",
-
-        "hypothetical_query": """User asked a hypothetical question (e.g., "what if Noah worked at Google?"). Your knowledge base focuses on actual facts and experience, not hypothetical scenarios.""",
-
-        "temporal_confusion": """User asked about current status (using words like "now", "currently", "recently"). Your knowledge base might have information that's not up-to-date, so you should acknowledge this.""",
-
-        "contradictory_information": """User made a statement that contradicts information in your knowledge base. You should acknowledge the discrepancy and clarify what you have in your knowledge base."""
     }
 
     edge_case_description = edge_case_descriptions.get(edge_case_type, "An edge case was detected.")
@@ -321,31 +317,25 @@ def _extract_previous_answer_summary(chat_history: list, query: str) -> tuple:
     query_words = set(query_normalized.split()) - stop_words
 
     # Search backwards for an answer that contains query topic words
-    for msg in reversed(chat_history):
-        if isinstance(msg, dict):
-            content = msg.get("content", "")
-            msg_type = msg.get("type", "") or msg.get("role", "")
-        else:
-            content = getattr(msg, "content", "") if hasattr(msg, "content") else ""
-            msg_type = getattr(msg, "type", "") or getattr(msg, "role", "")
+    for content in reversed(assistant_messages(chat_history)):
+        if not content:
+            continue
 
-        if msg_type in ("ai", "assistant") and content:
-            # CRITICAL: Skip reformulation responses - they're not real answers
-            # This prevents recursive self-reference in answers
-            if "I notice you've asked" in content:
-                logger.debug("Skipping reformulation response when extracting previous answer")
-                continue
+        # CRITICAL: Skip reformulation responses - they're not real answers
+        # This prevents recursive self-reference in answers
+        if "I notice you've asked" in content:
+            logger.debug("Skipping reformulation response when extracting previous answer")
+            continue
 
-            # Skip very short responses (likely greetings or acknowledgments)
-            if len(content) < 100:
-                continue
+        # Skip very short responses (likely greetings or acknowledgments)
+        if len(content) < 100:
+            continue
 
-            content_lower = content.lower()
-            # Check if this answer contains query topic words
-            matching_words = sum(1 for word in query_words if word in content_lower)
-            if matching_words >= 2:  # At least 2 topic words must match
-                summary = content[:200] + "..." if len(content) > 200 else content
-                return (summary, True)
+        content_lower = content.lower()
+        # Check if this answer contains query topic words
+        matching_words = sum(1 for word in query_words if word in content_lower)
+        if matching_words >= 2:  # At least 2 topic words must match
+            return (content[:200] + "..." if len(content) > 200 else content, True)
 
     # No relevant previous answer found
     return ("I haven't fully addressed this topic yet. Let me explain:", False)
@@ -412,21 +402,6 @@ _FALLBACK_RESPONSES = {
         "That one didn't parse. I can talk about Noah's background, his technical "
         "projects, or my own architecture."
     ),
-
-    "hypothetical_query": (
-        "I don't speculate. I can tell you what Noah has actually built and where "
-        "he's actually worked."
-    ),
-
-    "temporal_confusion": (
-        "My information is only as current as the last knowledge base update. "
-        "Tell me what you're after and I'll share what I have."
-    ),
-
-    "contradictory_information": (
-        "That doesn't match what I have. Tell me which part you mean and I'll "
-        "give you what's in my knowledge base."
-    )
 }
 
 

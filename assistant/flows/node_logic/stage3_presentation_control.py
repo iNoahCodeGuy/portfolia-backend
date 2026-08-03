@@ -10,11 +10,6 @@ Exports:
         Chooses depth level (1-3) and display toggles based on role, intent, turn count,
         and teaching signals. Single-pass presentation strategy.
 
-    depth_controller(state) -> ConversationState [DEPRECATED - alias for presentation_controller]
-        Backward compatibility alias. New code should use presentation_controller.
-
-    display_controller(state) -> ConversationState [DEPRECATED - no-op]
-        Backward compatibility no-op. Logic merged into presentation_controller.
 """
 
 from __future__ import annotations
@@ -24,6 +19,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, Tuple
 
 from assistant.state.conversation_state import ConversationState
+from assistant.flows.node_logic.stage2_role_routing import TECHNICAL_ROLE_MODES
 
 logger = logging.getLogger(__name__)
 
@@ -83,11 +79,7 @@ def presentation_controller(state: ConversationState) -> ConversationState:
     reason = "default"
 
     for rule in rules:
-        if rule.name == "technical_role" and role_mode in {
-            "software developer",
-            "hiring manager (technical)",
-            "hiring_manager_technical",
-        }:
+        if rule.name == "technical_role" and role_mode in TECHNICAL_ROLE_MODES:
             depth = max(depth, rule.level)
             reason = rule.reason
         elif rule.name == "teaching_moment" and state.get("teaching_moment"):
@@ -165,27 +157,4 @@ def presentation_controller(state: ConversationState) -> ConversationState:
     return state
 
 
-def depth_controller(state: ConversationState) -> ConversationState:
-    """DEPRECATED: Backward compatibility alias for presentation_controller.
-
-    Legacy function preserved for existing imports. New code should use
-    presentation_controller() directly.
-    """
-    return presentation_controller(state)
-
-
-def display_controller(state: ConversationState) -> ConversationState:
-    """DEPRECATED: No-op for backward compatibility.
-
-    Logic merged into presentation_controller. This function does nothing
-    since presentation_controller now handles both depth and display in one pass.
-    Kept for import compatibility only.
-    """
-    return state
-
-
-__all__ = [
-    "presentation_controller",
-    "depth_controller",  # Deprecated alias
-    "display_controller",  # Deprecated no-op
-]
+__all__ = ["presentation_controller"]

@@ -8,12 +8,12 @@ the pipeline, not the LLM, triggers the side effects.
 """
 
 import logging
-import os
 import re
 
 from assistant.flows.capture.constants import _CRUSH_COMPLETE_MARKERS, _CRUSH_FORM_MARKER, _CRUSH_FORM_PROMPT
 from assistant.flows.capture.notifications import _send_crush_notifications
 from assistant.state.conversation_state import ConversationState
+from assistant.state.messages import last_assistant_message
 
 logger = logging.getLogger(__name__)
 
@@ -28,26 +28,7 @@ def _detect_crush_flow_from_history(state: ConversationState) -> str | None:
     Returns:
         'awaiting_crush_form' | None
     """
-    chat_history = state.get("chat_history", [])
-    if not chat_history:
-        return None
-
-    # Find the last assistant message
-    last_assistant_content = None
-    for msg in reversed(chat_history):
-        content = None
-        role = None
-        if isinstance(msg, dict):
-            role = msg.get("role") or msg.get("type")
-            content = msg.get("content", "")
-        elif hasattr(msg, "content"):
-            role = getattr(msg, "type", None) or getattr(msg, "role", None)
-            content = getattr(msg, "content", "")
-
-        if role in ("assistant", "ai"):
-            last_assistant_content = content
-            break
-
+    last_assistant_content = last_assistant_message(state.get("chat_history"))
     if not last_assistant_content:
         return None
 
@@ -101,68 +82,6 @@ def _is_cancel_choice(query: str) -> bool:
     if q in exact_only:
         return True
     return any(signal in q for signal in substring_ok)
-
-
-def _is_anonymous_choice(query: str) -> bool:
-    """Check if the user chose the anonymous option."""
-    q = query.lower().strip()
-    # Exact-match-only signals (single chars that cause false positives in substrings)
-    exact_only = {"1"}
-    # Signals that can use substring matching (multi-word phrases)
-    substring_ok = [
-        "anonymous", "stay anonymous", "secret", "secret admirer",
-        "option 1", "first", "first one", "the first",
-    ]
-    if q in exact_only:
-        return True
-    return any(signal == q or signal in q for signal in substring_ok)
-
-
-def _is_reveal_choice(query: str) -> bool:
-    """Check if the user chose the reveal option."""
-    q = query.lower().strip()
-    # Exact-match-only signals (single chars that cause false positives in substrings)
-    exact_only = {"2"}
-    # Signals that can use substring matching
-    substring_ok = [
-        "reveal", "reveal myself", "reveal yourself",
-        "option 2", "second", "second one", "the second",
-        "drop my name", "full send", "bold",
-    ]
-    if q in exact_only:
-        return True
-    return any(signal == q or signal in q for signal in substring_ok)
-
-
-def _looks_like_contact_info(query: str) -> bool:
-    """Check if a message looks like it contains contact info or a direct reveal.
-
-    Used to detect that a message contains contact info (name, phone,
-    email, social handle, etc.).
-
-    Matches: phone numbers, emails, "my name is", "tell noah/him", "call me",
-    "here is my number", "hit me up", name + number patterns, etc.
-    """
-    q = query.lower().strip()
-    # Phone number pattern (7+ digits, allowing dashes/spaces/parens)
-    if re.search(r'\d[\d\s\-\(\)]{6,}', query):
-        return True
-    # Email pattern
-    if re.search(r'\S+@\S+\.\S+', query):
-        return True
-    # Name introduction patterns (exclude "i'm from/on/just/here" — traffic sources)
-    if re.search(r"(?:my name is|i'm (?!from |on |just |here )|i am (?!from |on |just |here )|this is |it's |call me )", q):
-        return True
-    # Messaging-Noah patterns
-    if re.search(r"(?:tell (?:noah|him)|let (?:noah|him) know|hit me up|message him|reach me)", q):
-        return True
-    # Social media handles
-    if re.search(r'@\w{2,}', query):
-        return True
-    # "here is my number/contact/info"
-    if re.search(r"(?:here(?:'s| is) my|my (?:number|phone|contact|email|ig|insta|snap))", q):
-        return True
-    return False
 
 
 def _parse_name_and_message(query: str) -> tuple[str | None, str | None]:
@@ -223,38 +142,18 @@ def _parse_name_and_message(query: str) -> tuple[str | None, str | None]:
     return None, text
 
 
-def _parse_crush_form(query: str, anonymous: bool = True):
-    """Parse crush form submission.
+def _parse_crush_form(query: str) -> dict[str, str | None]:
+    """Parse a crush form submission.
 
-    Anonymous form expects: Alias + Message for Noah
-    Reveal form expects: Name + Number or social + Message for Noah
+    The form is a single step: Name / Number or social / Message for Noah.
+    A submission with name and contact both blank is an anonymous one —
+    the caller decides that from the returned dict.
 
     Returns:
-        anonymous=True: (alias, message) tuple
-        anonymous=False: dict with keys: name, contact, message
+        dict with keys: name, contact, message (any value may be None)
     """
     text = query.strip()
 
-    if anonymous:
-        # Try field-based parsing: "Alias: X\nMessage for Noah: Y"
-        alias_match = re.search(
-            r"(?:alias|nickname|call me)\s*[:=]?\s*(.+)", text, re.IGNORECASE
-        )
-        msg_match = re.search(
-            r"(?:message(?:\s+for\s+noah)?)\s*[:=]?\s*(.+)", text, re.IGNORECASE
-        )
-        if alias_match and msg_match:
-            return alias_match.group(1).strip(), msg_match.group(1).strip()
-
-        # Fallback: split on newline — first line alias, rest message
-        lines = [ln.strip() for ln in text.split("\n") if ln.strip()]
-        if len(lines) >= 2:
-            return lines[0], " ".join(lines[1:])
-
-        # Single line — treat as message only
-        return None, text if text else None
-
-    # ── Reveal form ──
     info: dict[str, str | None] = {"name": None, "contact": None, "message": None}
 
     name_match = re.search(r"(?:name)\s*[:=]\s*(.+)", text, re.IGNORECASE)
@@ -368,7 +267,7 @@ def handle_crush_flow_continuation(state: ConversationState) -> ConversationStat
 
     # ── Step: Crush form submission (unified — name/contact optional) ─────
     if step == "awaiting_crush_form":
-        info = _parse_crush_form(query, anonymous=False)
+        info = _parse_crush_form(query)
         r_name = info.get("name")
         r_contact = info.get("contact")
         r_message = info.get("message")
@@ -390,12 +289,8 @@ def handle_crush_flow_continuation(state: ConversationState) -> ConversationStat
         safe_contact = r_contact or ""
 
         try:
-            from supabase import create_client
-            supabase = create_client(
-                os.getenv("SUPABASE_URL"),
-                # SUPABASE_SERVICE_KEY is the legacy name; keep as fallback
-                os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_SERVICE_KEY"),
-            )
+            from assistant.config.supabase_config import get_supabase_client
+            supabase = get_supabase_client()
             supabase.table("crush_confessions").insert({
                 "session_id": session_id,
                 "anonymous": is_anonymous,

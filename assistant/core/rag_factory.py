@@ -12,8 +12,6 @@ import logging
 from typing import Optional, Tuple, Any
 
 from .langchain_compat import OpenAIEmbeddings, ChatAnthropic
-from .document_processor import DocumentProcessor
-from .response_generator import ResponseGenerator
 
 logger = logging.getLogger(__name__)
 
@@ -102,19 +100,6 @@ class RagEngineFactory:
                     return self.invoke(*args, **kwargs)
             return _FallbackLLM(), True
 
-    def create_career_kb(self, provided_kb=None):
-        """Create or use provided career knowledge base."""
-        if provided_kb is not None:
-            return provided_kb
-
-        try:
-            from assistant.retrieval.career_kb import CareerKnowledgeBase
-            kb_path = getattr(self.settings, "career_kb_path")
-            return CareerKnowledgeBase(kb_path)
-        except Exception as e:
-            logger.warning(f"Failed to create career KB: {e}")
-            return None
-
     def create_code_index(self, provided_index=None):
         """Create or use provided code index."""
         if provided_index is not None:
@@ -127,13 +112,3 @@ class RagEngineFactory:
         except Exception as e:
             logger.warning(f"Failed to create code index: {e}")
             return None
-
-    def load_documents(self, career_kb, provided_career_kb=None):
-        """Load and process documents."""
-        processor = DocumentProcessor(chunk_size=600, chunk_overlap=60)
-
-        if provided_career_kb is not None:
-            return processor.load_from_career_kb(provided_career_kb)
-
-        kb_path = getattr(self.settings, "career_kb_path")
-        return processor.load_from_csv(kb_path, source_column="Question")

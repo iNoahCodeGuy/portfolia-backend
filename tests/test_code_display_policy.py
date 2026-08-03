@@ -23,7 +23,7 @@ from assistant.retrieval.import_retriever import (
     get_import_explanation,
     search_import_explanations,
     detect_import_in_query,
-    ROLE_TO_TIER
+    _tier_for_role,
 )
 from assistant.flows import content_blocks
 
@@ -140,17 +140,24 @@ class TestImportRetrieval:
         assert any(name in ["pgvector", "supabase"] for name in import_names)
 
     def test_role_to_tier_mapping(self):
-        """Should map roles to correct tiers."""
-        assert ROLE_TO_TIER["Software Developer"] == "2"
-        assert ROLE_TO_TIER["Hiring Manager (technical)"] == "1"
-        assert ROLE_TO_TIER["Just looking around"] == "1"
+        """Tier lookup must work on the values the pipeline actually sets.
+
+        The old dict was keyed on pre-refactor display names, so every live
+        lookup missed and silently fell back to tier 1.
+        """
+        assert _tier_for_role("See what Noah has built") == "2"
+        assert _tier_for_role("software_developer") == "2"
+        assert _tier_for_role("How I relate to Enterprise AI") == "2"
+        assert _tier_for_role("Just looking around") == "1"
+        assert _tier_for_role("Learn more about Noah") == "1"
+        assert _tier_for_role(None) == "1"
 
 
 class TestCodeFormatting:
     """Test code snippet formatting functions."""
 
     def test_format_code_snippet_basic(self):
-        """Should format code with file path and prompt."""
+        """Should format code with its file path, and nothing else."""
         result = content_blocks.format_code_snippet(
             code="def hello():\n    return 'world'",
             file_path="src/example.py",
@@ -158,7 +165,20 @@ class TestCodeFormatting:
         )
         assert "src/example.py" in result
         assert "def hello()" in result
-        assert "Would you like to see" in result
+
+    def test_format_code_snippet_does_not_end_with_a_menu(self):
+        """Content blocks must not manufacture the ending the voice gate strips.
+
+        The old footer asked "Would you like to see the enterprise variant,
+        test coverage, or the full file?" — appended after voice enforcement
+        ran, so it survived to the visitor while three separate strippers
+        existed to remove exactly that pattern.
+        """
+        result = content_blocks.format_code_snippet(
+            code="pass", file_path="src/example.py", language="python"
+        )
+        assert "Would you like" not in result
+        assert not result.rstrip().endswith("?")
 
     def test_format_code_snippet_with_description(self):
         """Should include description when provided."""
@@ -177,13 +197,6 @@ class TestCodeFormatting:
             branch="feature/new"
         )
         assert "feature/new" in result
-
-    def test_code_display_guardrails(self):
-        """Should return guardrails message."""
-        result = content_blocks.code_display_guardrails()
-        assert "sensitive values" in result.lower() or "api keys" in result.lower()
-        assert "10-40 lines" in result
-
 
 class TestImportFormatting:
     """Test import explanation formatting functions."""

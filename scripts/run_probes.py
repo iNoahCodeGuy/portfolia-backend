@@ -80,7 +80,7 @@ def embed_all(client, questions):
 
 
 def run(bank, personas=None):
-    openai_client = OpenAI(api_key=supabase_settings.api_key)
+    openai_client = OpenAI(api_key=supabase_settings.openai_api_key)
     supabase = get_supabase_client()
 
     probes = []

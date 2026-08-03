@@ -5,7 +5,6 @@ Provides LangSmith integration for tracing and monitoring.
 """
 
 from .langsmith_tracer import (
-    trace_rag_call,
     trace_retrieval,
     trace_generation,
     get_langsmith_client,
@@ -18,7 +17,6 @@ from .langsmith_tracer import (
 # and importing it from the package __init__ would shadow that run.
 
 __all__ = [
-    'trace_rag_call',
     'trace_retrieval',
     'trace_generation',
     'get_langsmith_client',

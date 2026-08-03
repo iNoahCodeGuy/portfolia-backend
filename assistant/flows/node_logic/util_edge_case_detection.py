@@ -18,6 +18,15 @@ from typing import Dict, Any, List, Tuple, Optional
 from collections import Counter
 
 from assistant.state.conversation_state import ConversationState
+from assistant.flows.node_logic.util_reformulation import _detect_reformulation_loop
+from assistant.state.messages import (
+    ASSISTANT,
+    USER,
+    assistant_messages as assistant_message_texts,
+    iter_messages,
+    last_user_message,
+    user_messages as user_message_texts,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -80,18 +89,6 @@ def detect_edge_cases(state: ConversationState) -> Dict[str, Any]:
         edge_cases["edge_case_type"] = "emoji_only"
         return edge_cases
 
-    # 7. Hypothetical query
-    if _is_hypothetical_query(query):
-        edge_cases["is_hypothetical_query"] = True
-        edge_cases["edge_case_type"] = "hypothetical_query"
-        return edge_cases
-
-    # 8. Temporal confusion
-    if _has_temporal_confusion(query):
-        edge_cases["has_temporal_confusion"] = True
-        edge_cases["edge_case_type"] = "temporal_confusion"
-        return edge_cases
-
     # 9. Meta-question about system
     if _is_meta_question(query):
         edge_cases["is_meta_question"] = True
@@ -137,13 +134,6 @@ def detect_edge_cases(state: ConversationState) -> Dict[str, Any]:
         edge_cases["edge_case_type"] = "intent_drift"
         edge_cases["previous_topic"] = _get_previous_topic(chat_history)
         edge_cases["current_topic"] = _get_current_topic(query)
-        return edge_cases
-
-    # 15. Contradictory information (most complex, check last)
-    retrieved_chunks = state.get("retrieved_chunks", [])
-    if _has_contradictory_information(query, chat_history, retrieved_chunks):
-        edge_cases["has_contradictory_information"] = True
-        edge_cases["edge_case_type"] = "contradictory_information"
         return edge_cases
 
     # No edge case detected
@@ -247,330 +237,6 @@ def _is_empty_or_whitespace(query: str) -> bool:
     return not query or not query.strip()
 
 
-def _extract_query_topic_words(query: str) -> set:
-    """Extract key topic words from a query (excluding stop words).
-
-    Args:
-        query: User query text
-
-    Returns:
-        Set of important topic words
-    """
-    import re
-    stop_words = {"the", "a", "an", "is", "are", "was", "were", "be", "been", "being",
-                  "have", "has", "had", "do", "does", "did", "will", "would", "could",
-                  "should", "may", "might", "can", "what", "how", "why", "when", "where",
-                  "who", "to", "for", "of", "in", "on", "at", "see", "me", "tell", "about",
-                  "explain", "you", "please", "i", "want", "need", "know", "it", "this",
-                  "that", "program", "programs", "be", "adapted"}
-
-    # Remove punctuation before extracting words
-    normalized = re.sub(r'[^\w\s]', '', query.lower())
-    words = set(normalized.split())
-    return words - stop_words
-
-
-def _get_answer_after_query(chat_history: list, query_index: int) -> str:
-    """Get the assistant answer that followed a user query at a given index.
-
-    Args:
-        chat_history: Full conversation history
-        query_index: Index of the user message in chat_history
-
-    Returns:
-        The assistant's answer content, or empty string if not found
-    """
-    # Look for the next assistant message after the query
-    for i in range(query_index + 1, len(chat_history)):
-        msg = chat_history[i]
-        if isinstance(msg, dict):
-            role = msg.get("role") or msg.get("type", "")
-            if role in ("assistant", "ai"):
-                return msg.get("content", "")
-        elif hasattr(msg, "type"):
-            if msg.type == "ai" or getattr(msg, "role", None) == "assistant":
-                return getattr(msg, "content", "")
-    return ""
-
-
-def _answer_addresses_topic(answer: str, query_topics: set, original_query: str = "") -> bool:
-    """Check if an answer actually addresses the topic words from a query.
-
-    STRICTER for enterprise queries: Must contain enterprise-specific content markers,
-    not just generic word overlap.
-
-    Args:
-        answer: The assistant's answer text
-        query_topics: Set of topic words from the user's query
-        original_query: The original query text (for enterprise detection)
-
-    Returns:
-        True if the answer contains enough topic words AND enterprise-specific content if applicable
-    """
-    if not answer or not query_topics:
-        return False
-
-    answer_lower = answer.lower()
-
-    # Check if this is an enterprise query - requires stricter matching
-    if _is_enterprise_query(original_query):
-        return _enterprise_answer_is_valid(answer_lower, query_topics)
-
-    # Standard matching for non-enterprise queries
-    matching_topics = sum(1 for topic in query_topics if topic in answer_lower)
-
-    # For short queries (1 topic word), require 1 match
-    # For longer queries (2+ topic words), require 2 matches
-    required_matches = min(2, len(query_topics))
-    return matching_topics >= required_matches
-
-
-def _is_enterprise_query(query: str) -> bool:
-    """Check if a query is about enterprise adaptation/use cases.
-
-    Args:
-        query: User query text
-
-    Returns:
-        True if query is about enterprise topics
-    """
-    if not query:
-        return False
-
-    query_lower = query.lower()
-    enterprise_markers = [
-        "customer support", "use case", "chatbot", "enterprise",
-        "adapt", "adaptation", "internal docs", "sales enablement",
-        "what to change", "code changes", "how would", "how could",
-        "apply", "applies", "works for", "scales to"
-    ]
-    return any(marker in query_lower for marker in enterprise_markers)
-
-
-def _enterprise_answer_is_valid(answer_lower: str, query_topics: set) -> bool:
-    """Check if an answer properly addresses an enterprise query.
-
-    Enterprise answers MUST contain specific content markers - not just generic
-    overlap with words like "enterprise" that appear in orchestration explanations.
-
-    Args:
-        answer_lower: Lowercased answer text
-        query_topics: Set of topic words from the query
-
-    Returns:
-        True if answer contains enterprise-specific content
-    """
-    # Enterprise answers must contain at least ONE of these specific content markers
-    enterprise_content_markers = [
-        # Specific enterprise adaptation content
-        "knowledge base", "replace", "data sources", "product docs",
-        "roles", "actions", "create ticket", "escalate",
-        # ROI/business value
-        "roi", "$", "savings", "cost", "reduction",
-        # Code changes
-        "code changes", "roles.py", "roles =",
-        # Specific use cases
-        "customer support", "internal documentation", "sales enablement",
-        # What changes
-        "what to change", "what stays"
-    ]
-
-    # Check for enterprise content markers
-    has_enterprise_content = any(marker in answer_lower for marker in enterprise_content_markers)
-
-    if not has_enterprise_content:
-        # Check if answer is just a reformulation response (not a real answer)
-        if "i notice you've asked" in answer_lower:
-            return False
-        # Check if it's about orchestration (wrong topic for enterprise query)
-        if "orchestration" in answer_lower and "adapt" not in answer_lower:
-            return False
-
-    # Also require 3+ topic word matches for stricter validation
-    matching_topics = sum(1 for topic in query_topics if topic in answer_lower)
-
-    return has_enterprise_content or matching_topics >= 3
-
-
-def _detect_reformulation_loop(chat_history: list, threshold: float = 0.2) -> bool:
-    """Detect if user is repeatedly asking same question differently.
-
-    Compares last 2 user messages using word overlap to detect if user
-    is reformulating the same question. Changed from 3 to 2 messages for
-    faster detection. Includes typo correction and exact duplicate detection.
-
-    CRITICAL: Only triggers if the previous similar query was ACTUALLY ANSWERED
-    with relevant content. If the previous answer didn't address the topic,
-    the user is legitimately re-asking.
-
-    Args:
-        chat_history: Full conversation history
-        threshold: Similarity threshold (0.2 = 20% word overlap, lowered for better detection with typos)
-
-    Returns:
-        True if reformulation loop detected, False otherwise
-    """
-    if len(chat_history) < 4:  # Need at least 2 user messages (changed from 6)
-        return False
-
-    # Get last 2-3 user messages with their indices (changed from 3)
-    user_messages = []
-    user_message_indices = []
-    for i, msg in enumerate(chat_history[-6:]):  # Look at recent history
-        actual_index = len(chat_history) - 6 + i if len(chat_history) >= 6 else i
-        if isinstance(msg, dict):
-            if msg.get("role") == "user" or msg.get("type") == "human":
-                user_messages.append(msg.get("content", ""))
-                user_message_indices.append(actual_index)
-        elif hasattr(msg, "type") and (msg.type == "human" or getattr(msg, "role", None) == "user"):
-            content = getattr(msg, "content", str(msg))
-            user_messages.append(content)
-            user_message_indices.append(actual_index)
-
-    # Keep last 2 messages and their indices
-    if len(user_messages) > 2:
-        user_messages = user_messages[-2:]
-        user_message_indices = user_message_indices[-2:]
-
-    if len(user_messages) < 2:  # Changed from 3 to 2
-        return False
-
-    # Normalize messages: lowercase, remove punctuation, correct common typos
-    import re
-    corrections = {
-        # Architecture typos
-        "archexture": "architecture",
-        "archetecture": "architecture",
-        "architechture": "architecture",
-        "architecure": "architecture",
-        "architectxure": "architecture",  # 'x' typo
-        "architexture": "architecture",   # 'x' typo variant
-        "archtecture": "architecture",    # missing 'i'
-        "architeture": "architecture",    # missing 'c'
-        "architectre": "architecture",    # missing 'u'
-        # Other typos
-        "custmer": "customer",
-        "cusotmer": "customer",
-        "suport": "support",
-        "supprot": "support",
-        "enterpise": "enterprise",
-        "enterprize": "enterprise",
-        "adaptaion": "adaptation",
-        "adaption": "adaptation",
-    }
-
-    normalized_messages = []
-    for msg in user_messages:
-        if msg:
-            # Normalize: lowercase, remove punctuation
-            normalized = re.sub(r'[^\w\s]', '', msg.lower())
-            # Apply same typo corrections as query composition
-            for typo, correct in corrections.items():
-                normalized = normalized.replace(typo, correct)
-            normalized_messages.append(normalized)
-
-    # Check for exact duplicates (after normalization) - now works with 2 messages
-    similar_detected = False
-    if len(normalized_messages) >= 2:
-        if normalized_messages[-1] == normalized_messages[-2]:
-            similar_detected = True
-            logger.info("Similar queries detected: exact duplicate")
-
-    # Build word sets from normalized messages
-    words_sets = []
-    for normalized in normalized_messages:
-        if normalized:
-            words_sets.append(set(normalized.split()))
-
-    if len(words_sets) < 2 and not similar_detected:  # Changed from 3 to 2
-        return False
-
-    # Define stop words to exclude from important word matching
-    stop_words = {"the", "a", "an", "is", "are", "was", "were", "be", "been", "being",
-                  "have", "has", "had", "do", "does", "did", "will", "would", "could",
-                  "should", "may", "might", "can", "what", "how", "why", "when", "where",
-                  "who", "to", "for", "of", "in", "on", "at", "see", "me", "tell", "about",
-                  "explain", "you", "please", "i", "want", "need", "know"}
-
-    if not similar_detected:
-        # Check if all messages share at least one important common word
-        common_words = words_sets[0]
-        for words in words_sets[1:]:
-            common_words = common_words & words
-
-        # If all queries share at least one important (non-stop) word, likely reformulation
-        if common_words:
-            important_common_words = common_words - stop_words
-            # Need at least 1 important common word for reformulation detection
-            if important_common_words:
-                similar_detected = True
-                logger.info(f"Similar queries detected: shared words {important_common_words}")
-
-        if not similar_detected:
-            # Fallback: check word overlap with threshold (excluding stop words)
-            # Create word sets without stop words
-            important_word_sets = []
-            for words in words_sets:
-                important_words = words - stop_words
-                important_word_sets.append(important_words)
-
-            # Need at least 1 important word in each message to compare
-            if all(ws for ws in important_word_sets):
-                overlaps = []
-                for i in range(len(important_word_sets) - 1):
-                    if important_word_sets[i] and important_word_sets[i+1]:
-                        overlap = len(important_word_sets[i] & important_word_sets[i+1]) / max(len(important_word_sets[i] | important_word_sets[i+1]), 1)
-                        overlaps.append(overlap)
-
-                # If all overlaps are high (at least 50%), likely reformulation loop
-                if overlaps and all(overlap >= 0.5 for overlap in overlaps):
-                    similar_detected = True
-
-    # CRITICAL CHECK: If similar queries detected, verify it's a genuine reformulation
-    if similar_detected and len(user_message_indices) >= 2:
-        first_similar_query = user_messages[0]
-        current_query = user_messages[-1]
-        first_query_index = user_message_indices[0]
-
-        # Extract topic words from BOTH queries
-        first_topics = _extract_query_topic_words(first_similar_query)
-        current_topics = _extract_query_topic_words(current_query)
-
-        # If the current query introduces multiple distinct topic words not in the first query,
-        # this is a topic pivot (e.g., "ML projects" → "data viz projects"), not a reformulation.
-        # Require 2+ new topics to avoid false negatives from single filler words like "work".
-        new_topics = current_topics - first_topics - stop_words
-        shared_topics = current_topics & first_topics - stop_words
-        if len(new_topics) >= 2 and len(new_topics) >= len(shared_topics):
-            logger.info(
-                f"Similar query detected but current query has distinct topics. "
-                f"Shared: {shared_topics}, New: {new_topics}. Not a reformulation."
-            )
-            return False
-
-        # Get the answer that followed the first similar query
-        previous_answer = _get_answer_after_query(chat_history, first_query_index)
-
-        if previous_answer:
-            # Check if the previous answer actually addressed the first query's topic
-            if not _answer_addresses_topic(previous_answer, first_topics, first_similar_query):
-                logger.info(
-                    f"Similar query detected but previous answer didn't address topic. "
-                    f"Query topics: {first_topics}. Not triggering reformulation."
-                )
-                return False
-        else:
-            # No previous answer found - don't trigger reformulation
-            logger.info("Similar query detected but no previous answer found. Not triggering reformulation.")
-            return False
-
-        # Previous answer addressed BOTH queries' topics - genuine reformulation
-        logger.info(f"Reformulation loop detected: similar queries and previous answer addressed topic")
-        return True
-
-    return similar_detected
-
-
 def _detect_conversation_loop(chat_history: list) -> bool:
     """Detect if conversation is going in circles.
 
@@ -588,23 +254,8 @@ def _detect_conversation_loop(chat_history: list) -> bool:
 
     # Check for repeated Q&A patterns
     # Extract user and assistant messages in order
-    user_messages = []
-    assistant_messages = []
-
-    for msg in chat_history:
-        if isinstance(msg, dict):
-            role = msg.get("role", "")
-            content = msg.get("content", "")
-            if role == "user" or msg.get("type") == "human":
-                user_messages.append(content)
-            elif role == "assistant" or msg.get("type") == "ai":
-                assistant_messages.append(content)
-        elif hasattr(msg, "type"):
-            content = getattr(msg, "content", str(msg))
-            if msg.type == "human":
-                user_messages.append(content)
-            elif msg.type == "ai":
-                assistant_messages.append(content)
+    user_messages = user_message_texts(chat_history)
+    assistant_messages = assistant_message_texts(chat_history)
 
     # Create Q&A pairs (assume they alternate)
     qa_pairs = []
@@ -642,17 +293,9 @@ def _has_ambiguous_pronouns(query: str, chat_history: list) -> bool:
         return False
 
     # Check if we can resolve from recent context
-    recent_context = []
-    for msg in chat_history[-4:]:
-        if isinstance(msg, dict):
-            content = msg.get("content", "")
-        elif hasattr(msg, "content"):
-            content = msg.content
-        else:
-            content = str(msg)
-        recent_context.append(content)
-
-    recent_text = " ".join(recent_context).lower()
+    recent_text = " ".join(
+        content for _, content in iter_messages(chat_history[-4:])
+    ).lower()
 
     # Simple heuristic: if pronoun appears but no clear referent in recent context
     # This is a simplified check - could be enhanced with NER
@@ -702,14 +345,10 @@ def _detect_intent_drift(query: str, chat_history: list) -> bool:
     current_topic = _get_current_topic(query)
 
     # Get topics of previous queries
-    previous_topics = []
-    for msg in chat_history[-4:]:
-        if isinstance(msg, dict) and msg.get("role") == "user":
-            content = msg.get("content", "")
-            previous_topics.append(_get_current_topic(content))
-        elif hasattr(msg, "type") and msg.type == "human":
-            content = getattr(msg, "content", "")
-            previous_topics.append(_get_current_topic(content))
+    previous_topics = [
+        _get_current_topic(content)
+        for content in user_message_texts(chat_history[-4:])
+    ]
 
     # If current topic is very different from previous topics
     if previous_topics and current_topic:
@@ -760,18 +399,7 @@ def _get_previous_topic(chat_history: list) -> str:
     Returns:
         Topic identifier from last user message
     """
-    if not chat_history:
-        return "general"
-
-    last_user_msg = None
-    for msg in reversed(chat_history):
-        if isinstance(msg, dict) and msg.get("role") == "user":
-            last_user_msg = msg.get("content", "")
-            break
-        elif hasattr(msg, "type") and msg.type == "human":
-            last_user_msg = getattr(msg, "content", "")
-            break
-
+    last_user_msg = last_user_message(chat_history)
     if last_user_msg:
         return _get_current_topic(last_user_msg)
     return "general"
@@ -968,105 +596,94 @@ def _is_nonsensical_query(query: str) -> bool:
     return False
 
 
-def _is_hypothetical_query(query: str) -> bool:
-    """Detect hypothetical questions.
+# ============================================================================
+# OUT-OF-SCOPE BRIDGES
+# ============================================================================
+OUT_OF_SCOPE_INDICATORS = [
+    # Generic tech topics Portfolia doesn't cover in depth
+    "kubernetes", "terraform", "ansible", "helm",
+    "react native", "flutter", "swift", "kotlin", "java", "c++", "rust",
+    "machine learning theory", "neural network math", "deep learning theory",
+    "aws lambda", "azure functions", "gcp cloud run",
+    # Personal opinions
+    "what do you think about", "your opinion on", "best programming language",
+    "should i use", "which is better",
+    # Completely unrelated
+    "weather", "sports", "news", "politics", "stock market", "crypto",
+]
 
-    Detects queries asking "what if" scenarios that the knowledge base
-    cannot answer because it focuses on actual facts, not hypotheticals.
+# Topics Portfolia does not cover, each mapped to the nearest thing she does.
+#
+# Every key here must also appear in OUT_OF_SCOPE_INDICATORS or its bridge is
+# unreachable — the previous version keyed bridges on "docker"/"aws"/"machine
+# learning" while the indicator list held "docker compose"/"aws lambda"/
+# "machine learning theory", so 6 of 9 bridges could never fire. The
+# assertion below makes that failure loud instead of silent.
+#
+# Deployment facts: the FastAPI backend runs in a container on Railway; the
+# Next.js frontend is on Vercel. Earlier copy here claimed the backend ran on
+# "Vercel Edge Functions", which was never true.
+
+_OUT_OF_SCOPE_BRIDGES = {
+    "kubernetes": (
+        "tech_stack",
+        "The backend runs as a container on Railway, not on Kubernetes. "
+        "Want the deployment architecture?",
+    ),
+    "terraform": (
+        "tech_stack",
+        "No infrastructure-as-code here; Railway and Supabase are configured "
+        "directly. Want to see how the services fit together?",
+    ),
+    "react native": (
+        "tech_stack",
+        "The frontend is Next.js on the web, no mobile app. "
+        "Want the chat interface architecture?",
+    ),
+    "machine learning theory": (
+        "tech_stack",
+        "I use retrieval rather than fine-tuning, which is the cheaper way to "
+        "stay grounded in a knowledge base. Want to see how the RAG pipeline works?",
+    ),
+    "aws lambda": (
+        "tech_stack",
+        "The backend is on Railway with Supabase for data. "
+        "Want to see how the pieces connect?",
+    ),
+    "best programming language": (
+        "noahs_background",
+        "I'm Python end to end. Want to hear about Noah's technical skills?",
+    ),
+}
+
+_GENERIC_OUT_OF_SCOPE = (
+    "That's outside my knowledge base. I'm here to explain Noah's engineering, "
+    "including my own architecture. Want to start there?"
+)
+
+# Producer/consumer contract: an unreachable bridge is a silent dead branch.
+assert all(k in OUT_OF_SCOPE_INDICATORS for k in _OUT_OF_SCOPE_BRIDGES), (
+    "every out-of-scope bridge key must be an indicator: "
+    f"{sorted(set(_OUT_OF_SCOPE_BRIDGES) - set(OUT_OF_SCOPE_INDICATORS))}"
+)
+
+
+def detect_out_of_scope(query: str) -> tuple[bool, str | None, str | None]:
+    """Detect a query outside the knowledge base and pick a bridge topic.
 
     Args:
-        query: User's query text
+        query: User's query string
 
     Returns:
-        True if hypothetical query detected, False otherwise
+        (is_out_of_scope, bridge_pillar, bridge_prompt)
     """
-    hypothetical_patterns = [
-        r"what if",
-        r"imagine if",
-        r"suppose",
-        r"hypothetically",
-        r"if.*worked at",
-        r"if.*had",
-        r"if.*was",
-        r"if.*were",
-        r"would.*if",
-        r"could.*if"
-    ]
+    query_lower = query.lower()
 
-    lowered = query.lower()
-    return any(re.search(pattern, lowered) for pattern in hypothetical_patterns)
+    for indicator in OUT_OF_SCOPE_INDICATORS:
+        if indicator in query_lower:
+            bridge = _OUT_OF_SCOPE_BRIDGES.get(indicator)
+            if bridge:
+                return True, bridge[0], bridge[1]
+            return True, None, _GENERIC_OUT_OF_SCOPE
 
-
-def _has_temporal_confusion(query: str) -> bool:
-    """Detect time-sensitive queries that might be outdated.
-
-    Detects queries asking about current status when the knowledge base
-    might have outdated information (e.g., "what's Noah doing now?").
-
-    Args:
-        query: User's query text
-
-    Returns:
-        True if temporal confusion detected, False otherwise
-    """
-    temporal_words = [
-        "now", "currently", "recently", "lately", "these days",
-        "right now", "at the moment", "presently", "today"
-    ]
-
-    lowered = query.lower()
-    return any(word in lowered for word in temporal_words)
-
-
-def _has_contradictory_information(query: str, chat_history: list, retrieved_chunks: list) -> bool:
-    """Detect if user statement contradicts KB facts.
-
-    This is a simplified implementation that checks for basic contradictions.
-    A full implementation would require:
-    - Named Entity Recognition (NER) to extract entities
-    - Fact extraction from retrieved chunks
-    - Semantic comparison of facts
-
-    For now, this does basic keyword matching for common contradictions.
-
-    Args:
-        query: User's query text
-        chat_history: Conversation history
-        retrieved_chunks: Retrieved knowledge base chunks
-
-    Returns:
-        True if contradiction detected, False otherwise
-    """
-    # This is a placeholder implementation - full NER/fact extraction would be needed
-    # for robust contradiction detection
-
-    if not retrieved_chunks:
-        return False
-
-    lowered = query.lower()
-
-    # Extract company names from query (simple pattern matching)
-    company_keywords = ["google", "microsoft", "apple", "amazon", "meta", "tesla", "netflix"]
-    query_companies = [c for c in company_keywords if c in lowered]
-
-    if not query_companies:
-        return False
-
-    # Check retrieved chunks for company mentions
-    chunk_text = " ".join([
-        chunk.get("content", "") if isinstance(chunk, dict) else str(chunk)
-        for chunk in retrieved_chunks[:3]  # Check top 3 chunks
-    ]).lower()
-
-    # If query mentions a company but chunks mention a different company, possible contradiction
-    chunk_companies = [c for c in company_keywords if c in chunk_text]
-
-    if query_companies and chunk_companies:
-        # Check if there's overlap - if no overlap, might be contradiction
-        if not set(query_companies) & set(chunk_companies):
-            # Additional check: ensure query is making a statement, not asking
-            statement_indicators = ["works at", "worked at", "is at", "was at", "employed at"]
-            if any(indicator in lowered for indicator in statement_indicators):
-                return True
-
-    return False
+    return False, None, None

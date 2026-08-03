@@ -174,3 +174,59 @@ class TestExistingRulesUnbroken:
 
     def test_empty_text_passes_through(self):
         assert _enforce_voice_rules("") == ""
+
+
+class TestOnePersonaAcrossGenerationPaths:
+    """The persona must be defined once, or the voice forks by code path.
+
+    Regression: chain_of_thought carried a second full persona prompt that
+    opened "You are witty, confident, warm" and instructed the model to "End
+    with 2-3 specific follow-up options" — the exact menu ending the main
+    persona bans as a critical error. _should_use_chain_of_thought fires on
+    "how", "explain", and long conversations, so a large share of real
+    traffic got the contradicting voice.
+    """
+
+    def test_chain_of_thought_prompts_carry_no_persona(self):
+        """Checks the module's prompt constants, not its comments."""
+        from assistant.flows.node_logic import chain_of_thought
+
+        prompts = {
+            name: value
+            for name, value in vars(chain_of_thought).items()
+            if isinstance(value, str) and not name.startswith("__")
+        }
+        assert prompts, "expected prompt constants to inspect"
+
+        banned = ("you are portfolia", "you are witty", "end with 2-3")
+        for name, text in prompts.items():
+            lowered = text.lower()
+            for phrase in banned:
+                assert phrase not in lowered, (
+                    f"{name} contains {phrase!r}: the persona is defined once, "
+                    "in ResponseGenerator._build_role_prompt"
+                )
+
+    def test_reasoning_instructions_are_additions_not_a_persona(self):
+        """What CoT contributes is reasoning context, not voice or identity."""
+        from assistant.flows.node_logic.chain_of_thought import REASONING_INSTRUCTIONS
+
+        lowered = REASONING_INSTRUCTIONS.lower()
+        for persona_marker in ("you are portfolia", "witty", "first person", "noah's complete project list"):
+            assert persona_marker not in lowered, (
+                f"{persona_marker!r} belongs to the canonical persona prompt, "
+                "not to the reasoning additions"
+            )
+
+    def test_both_paths_generate_through_the_same_response_generator(self):
+        """CoT calls generate_contextual_response rather than the LLM directly,
+        so it inherits _build_role_prompt's persona."""
+        import inspect
+
+        from assistant.flows.node_logic.chain_of_thought import generate_with_reasoning
+
+        source = inspect.getsource(generate_with_reasoning)
+        assert "response_generator.generate_contextual_response(" in source
+        assert "llm.invoke(" not in source, (
+            "generation must not bypass the shared prompt builder"
+        )
